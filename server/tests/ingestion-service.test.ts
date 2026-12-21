@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs";
+import { seedMailboxSchema } from "@mail-risk-intelligence/shared";
+import { describe, expect, it, vi } from "vitest";
+import { IngestionService, type IngestionWriter } from "../src/ingestion/ingestion-service.js";
+
+function setup() {
+  const insertOrReturnExisting = vi.fn<IngestionWriter["insertOrReturnExisting"]>()
+    .mockImplementation(async record => ({ outcome: "created", id: record.id, processing: record.processing }));
+  return { service: new IngestionService({ insertOrReturnExisting }), insertOrReturnExisting };
+}
+
+const fixturePath = new URL("../data/mock_mailbox_data.json", import.meta.url);
+const { emails } = seedMailboxSchema.parse(JSON.parse(readFileSync(fixturePath, "utf8")));
+
+describe("IngestionService", () => {
+  it("maps each seed row to a queued record and preserves supplied attachment text", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    for (const row of emails) {
+      const result = await service.ingest({ kind: "seed", row });
+      expect(insertOrReturnExisting).toHaveBeenLastCalledWith({
+        id: result.id, source: "seed", seedId: row.id, receivedAt: expect.any(String),
+        originalText: row.body, processing: { status: "queued" },
+        headers: { sender: row.from, recipients: row.to, sentAt: row.date, subject: row.subject },
+        attachments: row.attachments.map(file => ({ filename: file.filename, extractedText: file.extracted_text })),
+      });
+    }
+    expect(insertOrReturnExisting).toHaveBeenCalledTimes(emails.length);
+  });
+
+  it("accepts seed rows with readable attachment text and an empty subject and body", async () => {
+    const { service } = setup();
+    const row = { ...emails[0], body: "", subject: "", attachments: [{ filename: "note.txt", extracted_text: "See invoice." }] };
+    await expect(service.ingest({ kind: "seed", row })).resolves.toMatchObject({ outcome: "created" });
+  });
+
+  it("preserves a duplicate seed's stored ID and state as returned by the writer", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const existing = { outcome: "existing", id: "already-imported", processing: { status: "complete" } } as const;
+    insertOrReturnExisting.mockResolvedValueOnce(existing);
+    expect(await service.ingest({ kind: "seed", row: emails[0] })).toEqual(existing);
+    expect(insertOrReturnExisting).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the same normalization for pasted and uploaded text, preserving the original", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const text = [
+      "From: Jill <jill@example.org>", 'To: "Smith, Jo" <jo@example.org>,',
+      "  lee@example.org", "Date: Tue, 02 Jun 2026 10:00:00 +0200", "Subject: Résumé",
+      "", "Subject: this line belongs to the body", "",
+    ].join("\r\n");
+    await service.ingest({ kind: "paste", text });
+    await service.ingest({ kind: "upload", filename: "message.TXT", bytes: Buffer.from(text) });
+    const records = insertOrReturnExisting.mock.calls.map(([record]) => record);
+    expect(records.map(r => r.source)).toEqual(["paste", "txt"]);
+    expect(records[0].id).not.toEqual(records[1].id);
+    for (const record of records) {
+      expect(record.originalText).toBe(text);
+      expect(record.headers).toEqual({
+        sender: "Jill <jill@example.org>", recipients: ['"Smith, Jo" <jo@example.org>', "lee@example.org"],
+        sentAt: "2026-06-02T08:00:00.000Z", subject: "Résumé",
+      });
+    }
+  });
+
+  it("accepts plain messages with no recognizable headers", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const text = "Please see the following.\nFrom: quoted text";
+    await service.ingest({ kind: "paste", text });
+    const [record] = insertOrReturnExisting.mock.calls[0];
+    expect(record.headers).toBeUndefined();
+    expect(record.originalText).toBe(text);
+  });
+
+  it("rejects unsupported uploads and invalid content before writing", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    for (const filename of ["email.eml", "invoice.pdf"]) {
+      await expect(service.ingest({ kind: "upload", filename, bytes: Buffer.from("content") }))
+        .rejects.toMatchObject({ code: "unsupported_format" });
+    }
+    for (const bytes of [Buffer.from([0xff]), Buffer.from([0]), Buffer.from("   ")]) {
+      await expect(service.ingest({ kind: "upload", filename: "message.txt", bytes }))
+        .rejects.toMatchObject({ code: "invalid_input" });
+    }
+    await expect(service.ingest({ kind: "paste", text: " \n" })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(service.ingest({ kind: "seed", row: {} })).rejects.toMatchObject({ code: "invalid_input" });
+    expect(insertOrReturnExisting).not.toHaveBeenCalled();
+  });
+
+  it("propagates a storage failure to the caller", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const failure = new Error("Storage unavailable");
+    insertOrReturnExisting.mockRejectedValueOnce(failure);
+    await expect(service.ingest({ kind: "paste", text: "Hello" })).rejects.toBe(failure);
+  });
+});
