@@ -8,3 +8,4 @@ coverage/
 !.env.example
 server/data/*
 !server/data/.gitkeep
+!server/data/mock_mailbox_data.json
