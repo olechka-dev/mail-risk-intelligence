@@ -3,13 +3,15 @@ import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import type { IngestionService } from "../src/ingestion/ingestion-service.js";
+import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { SeedInitializer } from "../src/ingestion/seed-initializer.js";
+import { EmailRepository } from "../src/storage/email-repository.js";
 
 const created = { outcome: "created", id: "record", processing: { status: "queued" } } as const;
 const emptySummary = { created: 0, existing: 0, rejected: 0 };
 
 function setup() {
+  vi.spyOn(console, "info").mockImplementation(() => {});
   const ingest = vi.fn<IngestionService["ingest"]>().mockResolvedValue(created);
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   return { initializer: new SeedInitializer({ ingest }), ingest, log };
@@ -46,12 +48,23 @@ describe("SeedInitializer", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("emails[3]"), { id: "c", error: failure });
   });
 
-  it("resolves the configured fixture from the server working directory and counts duplicate outcomes", async () => {
-    const { initializer, ingest } = setup();
+  it("ingests the configured fixture into the repository and preserves the queue on reimport", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    const repository = new EmailRepository();
+    const initializer = new SeedInitializer(new IngestionService(repository));
     vi.stubEnv("SEED_MAILBOX_PATH", "data/mock_mailbox_data.json");
     expect(await initializer.initialize()).toEqual({ created: 10, existing: 0, rejected: 0 });
-    ingest.mockResolvedValue({ ...created, outcome: "existing" });
     expect(await initializer.initialize()).toEqual({ created: 0, existing: 10, rejected: 0 });
+    const page = await repository.listEmails(0, 10);
+    expect(page.total).toBe(10);
+    for (const email of page.items.reverse()) {
+      const claimed = await repository.claimNextQueued();
+      expect(claimed?.id).toBe(email.id);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("created"), {
+        seedId: claimed?.seedId, recordId: email.id, status: "queued",
+      });
+    }
+    expect(await repository.claimNextQueued()).toBeNull();
   });
 
   it("reports missing configuration and unreadable files", async () => {

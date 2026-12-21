@@ -41,13 +41,16 @@ export class SeedInitializer {
 
     const rows: unknown[] = mailbox.emails;
     for (const [index, row] of rows.entries()) {
+      const seedId = row && typeof row === "object" && "id" in row && typeof row.id === "string" ? row.id : undefined;
       try {
         const result = await this.ingestion.ingest({ kind: "seed", row });
         summary[result.outcome]++;
+        console.info(`Seed emails[${index}] ${result.outcome}`, {
+          seedId, recordId: result.id, status: result.processing.status,
+        });
       } catch (error) {
         summary.rejected++;
-        const id = row && typeof row === "object" && "id" in row && typeof row.id === "string" ? row.id : undefined;
-        console.error(`Seed import failed for emails[${index}] in ${path}.`, { id, error });
+        console.error(`Seed import failed for emails[${index}] in ${path}.`, { id: seedId, error });
       }
     }
     return summary;
