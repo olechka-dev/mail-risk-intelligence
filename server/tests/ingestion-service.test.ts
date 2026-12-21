@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { seedMailboxSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, vi } from "vitest";
-import { IngestionService, type IngestionWriter } from "../src/ingestion/ingestion-service.js";
+import type { IngestionWriter } from "../src/contracts/ingestion-writer.js";
+import { IngestionService } from "../src/ingestion/ingestion-service.js";
 
 function setup() {
   const insertOrReturnExisting = vi.fn<IngestionWriter["insertOrReturnExisting"]>()
-    .mockImplementation(async record => ({ outcome: "created", id: record.id, processing: record.processing }));
+    .mockImplementation(record => ({ outcome: "created", id: record.id, processing: record.processing }));
   return { service: new IngestionService({ insertOrReturnExisting }), insertOrReturnExisting };
 }
 
@@ -36,7 +37,7 @@ describe("IngestionService", () => {
   it("preserves a duplicate seed's stored ID and state as returned by the writer", async () => {
     const { service, insertOrReturnExisting } = setup();
     const existing = { outcome: "existing", id: "already-imported", processing: { status: "complete" } } as const;
-    insertOrReturnExisting.mockResolvedValueOnce(existing);
+    insertOrReturnExisting.mockReturnValueOnce(existing);
     expect(await service.ingest({ kind: "seed", row: emails[0] })).toEqual(existing);
     expect(insertOrReturnExisting).toHaveBeenCalledTimes(1);
   });
@@ -89,7 +90,9 @@ describe("IngestionService", () => {
   it("propagates a storage failure to the caller", async () => {
     const { service, insertOrReturnExisting } = setup();
     const failure = new Error("Storage unavailable");
-    insertOrReturnExisting.mockRejectedValueOnce(failure);
+    insertOrReturnExisting.mockImplementationOnce(() => {
+      throw failure;
+    });
     await expect(service.ingest({ kind: "paste", text: "Hello" })).rejects.toBe(failure);
   });
 });

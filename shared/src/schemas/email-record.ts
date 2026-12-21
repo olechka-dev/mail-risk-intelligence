@@ -9,8 +9,10 @@ export const attachmentSchema = z.strictObject({
   extractedText: z.string().optional(),
 });
 
+export const processingStatusSchema = z.enum(["queued", "extracting", "assessing", "complete", "failed"]);
+
 export const processingStateSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.enum(["queued", "extracting", "assessing", "complete"]) }),
+  z.strictObject({ status: processingStatusSchema.exclude(["failed"]) }),
   z.strictObject({
     status: z.literal("failed"),
     stage: z.enum(["extracting", "assessing"]),

@@ -1,25 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
-import {
-  emailRecordSchema, rawEmailSchema, type EmailRecord, type ProcessingState,
-} from "@mail-risk-intelligence/shared";
+import { emailRecordSchema, rawEmailSchema } from "@mail-risk-intelligence/shared";
+import type { IngestionResult, IngestionWriter } from "../contracts/ingestion-writer.js";
 import { readTextHeaders } from "./text-headers.js";
 
 export type IngestionInput =
   | { kind: "seed"; row: unknown }
   | { kind: "paste"; text: string }
   | { kind: "upload"; filename: string; bytes: Uint8Array };
-
-export interface IngestionResult {
-  outcome: "created" | "existing";
-  id: string;
-  processing: ProcessingState;
-}
-
-export interface IngestionWriter {
-  /** Atomically return the existing record's ID and state on a seedId match. Otherwise insert. */
-  insertOrReturnExisting(record: EmailRecord): Promise<IngestionResult>;
-}
 
 export class IngestionInputError extends Error {
   constructor(readonly code: "invalid_input" | "unsupported_format", message: string) {
