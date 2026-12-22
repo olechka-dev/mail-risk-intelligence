@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { apiErrorSchema, emailAcceptedSchema, emailPageSchema, emailRecordSchema } from "@mail-risk-intelligence/shared";
@@ -64,6 +65,44 @@ describe("email HTTP routes", () => {
     expect(await empty.json()).toEqual({ items: [], total });
   });
 
+  it("queues decoded PDF and MIME uploads with the same header and body extraction as TXT", async () => {
+    const { url, repository } = await startApi();
+    const pdf = readFileSync(new URL("./fixtures/payment-receipt.pdf", import.meta.url));
+    const eml = [
+      "From: finance@example.org", "To: review@example.org", "Date: 2026-07-15",
+      "Subject: =?UTF-8?Q?R=C3=A9sum=C3=A9?=", "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="receipt"', "",
+      "--receipt", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable",
+      "", "Body: Caf=C3=A9 receipt.", "Second line.",
+      "--receipt", "Content-Type: application/pdf", 'Content-Disposition: attachment; filename="receipt.pdf"',
+      "Content-Transfer-Encoding: base64", "", pdf.toString("base64"),
+      "--receipt", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="notes.txt"',
+      "", "Paid in full.", "--receipt--", "",
+    ].join("\r\n");
+    const cases = [
+      { filename: "receipt.PDF", data: new Uint8Array(pdf), source: "pdf", subject: "Payment receipt",
+        originalText: "First page.\nSecond page." },
+      { filename: "message.EML", data: eml, source: "eml", subject: "Résumé",
+        originalText: "Café receipt.\nSecond line." },
+    ];
+    for (const { filename, data, source, subject, originalText } of cases) {
+      const response = await fetch(url, { method: "POST", body: upload(data, filename) });
+      expect(response.status).toBe(202);
+      const { id } = emailAcceptedSchema.parse(await response.json());
+      const record = emailRecordSchema.parse(await (await fetch(url + "/" + id)).json());
+      expect(record).toMatchObject({ id, source, originalText, processing: { status: "queued" },
+        headers: { subject, sender: "finance@example.org", sentAt: "2026-07-15" } });
+      expect((await repository.claimNextQueued())?.id).toBe(id);
+      if (source === "eml") {
+        expect(record.headers?.recipients).toEqual(["review@example.org"]);
+        expect(record.attachments).toEqual([
+          { filename: "receipt.pdf", extractedText: expect.stringContaining("First page.\nSecond page.") },
+          { filename: "notes.txt", extractedText: "Paid in full." },
+        ]);
+      }
+    }
+  });
+
   it("validates pagination and reports a missing email", async () => {
     const { url } = await startApi();
     for (const query of ["count=-1", "fromIndex=1.5", "count=1&count=2", "count=", "count=abc"]) {
@@ -89,7 +128,9 @@ describe("email HTTP routes", () => {
       [{ headers: { "Content-Type": "multipart/form-data" }, body: "bad form" }, 400],
       [{ body: new FormData() }, 400],
       [{ body: twoFiles }, 400],
-      [{ body: upload("pdf", "file.pdf") }, 415],
+      [{ body: upload("pdf", "file.pdf") }, 400],
+      [{ body: upload("not a message", "file.eml") }, 400],
+      [{ body: upload("content", "file.docx") }, 415],
       [{ body: upload(new Uint8Array([255]), "mail.txt") }, 400],
       [{ headers: json, body: JSON.stringify({ text: large }) }, 413],
       [{ body: upload(large, "file.txt") }, 413],

@@ -87,9 +87,18 @@ describe("IngestionService", () => {
     expect(record.originalText).toBe(text);
   });
 
+  it("keeps header-like lines after an EML Body: field inside the message", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const text = "Subject: Review\r\nBody: Forwarded note\r\nFrom: quoted@example.org";
+    await service.ingest({ kind: "upload", filename: "note.eml", bytes: Buffer.from(text) });
+    const [record] = insertOrReturnExisting.mock.calls[0];
+    expect(record.headers).toEqual({ subject: "Review" });
+    expect(record.originalText).toBe("Forwarded note\nFrom: quoted@example.org");
+  });
+
   it("rejects unsupported uploads and invalid content before writing", async () => {
     const { service, insertOrReturnExisting } = setup();
-    for (const filename of ["email.eml", "invoice.pdf"]) {
+    for (const filename of ["email.msg", "invoice.docx"]) {
       await expect(service.ingest({ kind: "upload", filename, bytes: Buffer.from("content") }))
         .rejects.toMatchObject({ code: "unsupported_format" });
     }

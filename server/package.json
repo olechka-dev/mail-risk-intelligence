@@ -13,7 +13,9 @@
   "dependencies": {
     "@mail-risk-intelligence/shared": "0.1.0",
     "cors": "^2.8.6",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "mailparser": "^3.15.8",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
