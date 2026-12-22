@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
 import { TransientAgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
-import { PipelineOrchestrator } from "../src/pipeline/pipeline-orchestrator.js";
+import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
 import { startPipeline } from "../src/pipeline/start-pipeline.js";
 import { EmailRepository } from "../src/storage/email-repository.js";
 
@@ -49,7 +49,7 @@ describe("PipelineOrchestrator", () => {
     const claim = vi.spyOn(repo, "claimNextQueued");
     worker.start();
     worker.start();
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs-1);
     expect(claim).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(claim).toHaveBeenCalledTimes(1);
@@ -58,7 +58,7 @@ describe("PipelineOrchestrator", () => {
     let finish!: (value: unknown) => void;
     agents.extract.mockResolvedValueOnce(JSON.stringify({ ...extraction, summary: "  Invoice attached.  " }));
     agents.assess.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect(agents.extract).toHaveBeenCalledWith({
       originalText: "See attached.", headers: { sender: "Sam" },
       attachments: [{ filename: "invoice.txt", extractedText: "Total: 10" }],
@@ -66,13 +66,13 @@ describe("PipelineOrchestrator", () => {
     const saved = await repo.getById("first");
     expect(saved).toMatchObject({ processing: { status: "assessing" }, extraction });
     expect(agents.assess).toHaveBeenCalledWith(saved!.extraction, expect.any(AbortSignal));
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs*2);
     expect(claim).toHaveBeenCalledTimes(2);
     const stopping = worker.stop();
     finish(JSON.stringify(analysis));
     await stopping;
     await worker.stop();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect(await repo.getById("first")).toMatchObject({ processing: { status: "complete" }, analysis });
     expect((await repo.getById("second"))?.processing.status).toBe("queued");
     expect(claim).toHaveBeenCalledTimes(2);
@@ -179,7 +179,7 @@ describe("PipelineOrchestrator", () => {
     enqueue("id");
     vi.spyOn(repo, "claimNextQueued").mockRejectedValueOnce(new Error("Storage unavailable"));
     worker.start();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs*2);
     expect((await repo.getById("id"))?.processing.status).toBe("complete");
     await worker.stop();
   });
@@ -193,10 +193,10 @@ describe("PipelineOrchestrator", () => {
     expect(startPipeline(repo, agents)).toBeUndefined();
     vi.stubEnv("GROQ_API_KEY", "test");
     expect(startPipeline(repo)).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect((await repo.getById("id"))?.processing.status).toBe("queued");
     const worker = startPipeline(repo, agents);
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect((await repo.getById("id"))?.processing.status).toBe("complete");
     await worker!.stop();
   });

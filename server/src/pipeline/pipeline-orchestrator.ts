@@ -6,7 +6,7 @@ import { ExtractionAgentError } from "./agents/extraction-agent.js";
 import { RiskAgentError } from "./agents/risk-agent.js";
 import { AgentTimeoutError, runAgent } from "./run-agent.js";
 
-const pollingIntervalMs = 10_000;
+export const pollingIntervalMs = 10_000;
 
 type PipelineRepository = Pick<EmailRepository, "claimNextQueued" | "saveExtraction" | "saveAnalysis" | "failStage">;
 
