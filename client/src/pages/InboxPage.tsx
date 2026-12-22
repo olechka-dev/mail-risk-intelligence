@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { EmailPage, EmailRecord } from "@mail-risk-intelligence/shared";
+import type { EmailPage, EmailRecord, ProcessingState } from "@mail-risk-intelligence/shared";
 import { getEmail, listEmails } from "../api/emails";
 import { AddEmailDialog } from "../components/AddEmailDialog";
 import { EmailDetail } from "../components/EmailDetail";
 import { InboxList } from "../components/InboxList";
 
 const pageSize = 5;
+function pending(status: ProcessingState["status"] | undefined) {
+  return status === "queued" || status === "extracting" || status === "assessing";
+}
 const desktopViewport = window.matchMedia("(width > 768px)");
 function subscribeViewport(update: () => void) {
   desktopViewport.addEventListener("change", update);
@@ -17,6 +20,7 @@ export function InboxPage() {
   const [request, setRequest] = useState<{ index: number; select?: string }>({ index: 0 });
   const [page, setPage] = useState<EmailPage | null>(null);
   const [pageError, setPageError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ id: string; record?: EmailRecord; error?: string } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -25,6 +29,7 @@ export function InboxPage() {
   function changePage(index: number, select?: string) {
     setPage(null);
     setPageError("");
+    setRefreshError("");
     setSelected(null);
     setDetail(null);
     setRequest({ index, select });
@@ -57,6 +62,36 @@ export function InboxPage() {
   }, [selected]);
 
   const current = detail?.id === selected ? detail : null;
+  const selectedStatus = current?.record?.processing.status;
+  const needsRefresh = page?.items.some(email => pending(email.processingStatus)) || pending(selectedStatus);
+  useEffect(() => {
+    if (!needsRefresh) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const updated = await listEmails(request.index * pageSize, pageSize, signal);
+        const summary = updated.items.find(email => email.id === selected);
+        // A concurrent insert can move the selected record off this page.
+        if (selected && (summary ? summary.processingStatus !== selectedStatus : pending(selectedStatus))) {
+          const record = await getEmail(selected, signal);
+          if (signal.aborted) return;
+          setDetail({ id: selected, record });
+        }
+        if (signal.aborted) return;
+        setPage(updated);
+        setRefreshError("");
+      } catch {
+        if (!signal.aborted) setRefreshError("Could not refresh the inbox. Retrying…");
+      } finally {
+        if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+      }
+    }
+    timer = window.setTimeout(refresh, 5000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [request, needsRefresh, selected, selectedStatus]);
+
   const panel = selected && <article id="email-detail" className="detail panel" aria-label="Email detail">
     {current?.record ? <EmailDetail record={current.record} /> : current?.error ?
       <p className="error" role="alert">{current.error}</p> : <p role="status" className="text-muted">Loading email…</p>}
@@ -73,6 +108,7 @@ export function InboxPage() {
     <main className="mailbox">
       <section aria-labelledby="inbox-heading" className="min-w-0">
         <h2 id="inbox-heading" className="inbox-heading">Inbox {page && <span>{page.total}</span>}</h2>
+        {needsRefresh && refreshError && <p role="status" className="notice">{refreshError}</p>}
         {pageError ? <p role="alert" className="error">{pageError} <button className="underline" onClick={() => changePage(request.index)}>Try again</button></p> :
           page ? <InboxList page={page} index={request.index} pageSize={pageSize} selected={selected} mobile={!desktop}
             detail={panel} onSelect={id => setSelected(!desktop && id === selected ? null : id)} onPage={changePage} /> :
