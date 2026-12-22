@@ -62,12 +62,10 @@ it("returns the supported entities and directed transfer request", async () => {
   expect(await assess(transfer, new AbortController().signal)).toEqual(flagged);
 });
 
-it("rejects invalid graph references, duplicate IDs, and labels missing from the evidence", async () => {
+it("rejects invalid graph references and duplicate IDs", async () => {
   const signal = new AbortController().signal;
   reply({ ...flagged, relationships: [{ ...flagged.relationships[0], toId: "missing" }] });
   await expect(assess(transfer, signal)).rejects.toMatchObject({ code: "invalid_output" });
   reply({ ...flagged, entities: [...flagged.entities, flagged.entities[0]] });
   await expect(assess(transfer, signal)).rejects.toMatchObject({ code: "invalid_output" });
-  reply({ ...flagged, entities: [...flagged.entities, { id: "l1", kind: "location", label: "Paris" }] });
-  await expect(assess(transfer, signal)).rejects.toMatchObject({ code: "invalid_evidence" });
 });

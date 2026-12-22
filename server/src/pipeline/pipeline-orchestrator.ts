@@ -21,7 +21,6 @@ function describeFailure(stage: ProcessingStage, error: unknown) {
   }
   if (error instanceof ExtractionAgentError || error instanceof RiskAgentError || error instanceof GroqResponseError) {
     const reasons = {
-      invalid_evidence: "cited unsupported evidence",
       invalid_input: "received invalid input",
       invalid_output: "returned invalid output",
       refused: "was declined by the provider",

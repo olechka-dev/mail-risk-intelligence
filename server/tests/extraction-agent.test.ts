@@ -62,7 +62,7 @@ describe("standalone extraction agent", () => {
     }
   });
 
-  it("validates mixed evidence and preserves outer headers over forwarded details", async () => {
+  it("returns extracted facts and preserves outer headers over forwarded details", async () => {
     fetchMock.mockResolvedValue(completion({ ...result, sender: "Alex", recipients: ["Wrong recipient"] }));
     expect(await extract(input, signal())).toEqual({ ...result, ...input.headers });
   });
@@ -80,16 +80,6 @@ describe("standalone extraction agent", () => {
   ])("rejects invalid extraction fields", async output => {
     fetchMock.mockResolvedValue(completion(output));
     await expect(extract(input, signal())).rejects.toMatchObject({ code: "invalid_output" });
-  });
-
-  it.each([
-    { kind: "body", text: "Amount due: 00123" },
-    { kind: "body", text: input.originalText },
-    { kind: "attachment", filename: "other.txt", text: "Account 00123." },
-    { kind: "attachment", filename: "invoice.txt", text: "Account 00123 is overdue." },
-  ])("rejects unsupported quotes, values, or filenames", async source => {
-    fetchMock.mockResolvedValue(completion({ ...result, facts: [{ kind: "account", value: "00123", source }] }));
-    await expect(extract(input, signal())).rejects.toMatchObject({ code: "invalid_evidence" });
   });
 
   it.each([

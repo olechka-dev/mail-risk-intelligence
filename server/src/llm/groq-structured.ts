@@ -73,15 +73,12 @@ export async function requestStructuredJson({ systemPrompt, input, responseForma
       body: payload,
     });
     body = await response.text();
-  } catch (e) {
-    console.log('Error from api', e, (e as any)?.message);
+  } catch {
     signal.throwIfAborted();
     throw new TransientAgentError();
   }
   signal.throwIfAborted();
   if (response.status === 429 || response.status >= 500) {
-        console.log('Error from api', response);
-
     throw new TransientAgentError(retryAfterMs(response.headers.get("retry-after")));
   }
   if (!response.ok) {
