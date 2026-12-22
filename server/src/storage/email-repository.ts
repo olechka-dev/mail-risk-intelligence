@@ -56,6 +56,18 @@ export class EmailRepository implements IngestionWriter {
     return record ? structuredClone(record) : null;
   }
 
+  *completedAnalyses() {
+    for (const record of this.records.values()) {
+      if (record.processing.status === "complete" && record.analysis) {
+        yield {
+          id: record.id, subject: record.headers?.subject ?? record.extraction?.subject ?? null,
+          entities: structuredClone(record.analysis.entities),
+          relationships: structuredClone(record.analysis.relationships),
+        };
+      }
+    }
+  }
+
   private updateStage(id: string, expected: ProcessingStage, changes: Pick<EmailRecord, "processing"> &
     Partial<Pick<EmailRecord, "extraction" | "analysis">>): EmailRecord {
     const current = this.records.get(id);

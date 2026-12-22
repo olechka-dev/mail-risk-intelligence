@@ -34,7 +34,7 @@ export function AddEmailDialog({ onClose, onAccepted }: { onClose: () => void; o
 
   return <dialog ref={dialog} className="add-dialog" onClose={onClose} aria-labelledby="add-email-title">
     <div className="flex items-center justify-between gap-3">
-      <h2 id="add-email-title">Add email</h2>
+      <h2 id="add-email-title">Add Email</h2>
       <button type="button" className="close" aria-label="Close dialog" onClick={() => dialog.current?.close()}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M4 4l8 8M12 4l-8 8" />
@@ -62,7 +62,7 @@ export function AddEmailDialog({ onClose, onAccepted }: { onClose: () => void; o
       </fieldset>
       {error && <p role="alert" className="error">{error}</p>}
       <button className="primary justify-self-end" disabled={busy || (mode === "paste" ? !text.trim() : !file)}>
-        {busy ? "Submitting…" : "Add email"}
+        {busy ? "Submitting…" : "Add Email"}
       </button>
     </form>
   </dialog>;

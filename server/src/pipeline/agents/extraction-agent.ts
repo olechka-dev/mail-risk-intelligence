@@ -17,6 +17,7 @@ function validateExtraction(output: unknown, input: ExtractionInput): Extraction
   if (!parsed.success) throw new ExtractionAgentError("invalid_output", "Extraction does not match the required schema.");
   const result = parsed.data;
   for (const { value, source } of result.facts) {
+    console.log('fact checking', source.text, input.originalText);
     const hasQuote = source.kind === "body" ? input.originalText.includes(source.text) :
       input.attachments.some(file => file.filename === source.filename && file.extractedText?.includes(source.text));
     if (!hasQuote || !source.text.includes(value)) {

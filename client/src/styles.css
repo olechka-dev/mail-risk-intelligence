@@ -51,6 +51,17 @@
   .error { @apply text-red-800; }
   .add-dialog { @apply fixed inset-0 m-auto max-h-[90dvh] w-[min(30rem,calc(100%-2rem))] overflow-y-auto rounded-xl border border-line bg-white p-5 text-ink shadow-xl; }
   .add-dialog::backdrop { background: rgb(25 33 44 / 40%); }
+  .graph-dialog { @apply w-[min(72rem,calc(100%-2rem))]; }
+  .graph-layout { @apply grid min-w-0 gap-4; }
+  .graph-legend { @apply mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs capitalize text-muted; }
+  .graph-legend li { @apply flex items-center gap-1.5; }
+  .graph-legend li span { @apply size-3 rounded-full border border-black/15; }
+  .graph-canvas { @apply h-[clamp(16rem,52dvh,36rem)] overflow-hidden rounded-lg border border-line bg-surface; }
+  .graph-inspector { @apply min-w-0 rounded-lg border border-line p-4 text-sm; overflow-wrap: anywhere; }
+  .graph-inspector h4 { @apply mt-4 font-semibold; }
+  .graph-sources { @apply mt-1 grid gap-1; }
+  .graph-sources button { @apply text-left text-primary underline underline-offset-2; }
+  .graph-connections > li { @apply border-b border-line py-2 last:border-0; }
   .close { @apply flex size-9 items-center justify-center p-0 text-xl; }
   .mode-switch { @apply flex gap-1 rounded-lg bg-surface p-1; }
   .mode-switch label { @apply relative flex-1 cursor-pointer rounded-md py-2 text-center text-sm font-medium text-muted; }
@@ -64,6 +75,15 @@
 }
 
 @media (width > 768px) {
+  .graph-layout { grid-template-columns: minmax(0, 1fr) minmax(14rem, 28%); }
+  .graph-inspector { max-height: 62dvh; overflow-y: auto; }
   .mailbox { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); }
   .detail { margin-top: 0; padding-inline: 1.25rem; }
+}
+
+.graph-canvas .react-flow__node-default { display: grid; align-items: center; border-radius: 8px; }
+.graph-canvas .react-flow__node-default > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (width <= 768px) {
+  .topbar { flex-wrap: wrap; }
+  .graph-dialog { padding: 1rem; }
 }

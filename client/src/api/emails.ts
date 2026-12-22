@@ -1,17 +1,7 @@
-import { apiErrorSchema, emailAcceptedSchema, emailPageSchema, emailRecordSchema } from "@mail-risk-intelligence/shared";
+import { emailAcceptedSchema, emailPageSchema, emailRecordSchema } from "@mail-risk-intelligence/shared";
+import { request } from "./request";
 
-const base = new URL(import.meta.env.VITE_API_URL || "http://localhost:3000/api", window.location.origin);
-if (base.pathname === "/") base.pathname = "/api";
-const emailsUrl = base.href.replace(/\/$/, "") + "/emails";
-
-async function request(url: string, options: RequestInit): Promise<unknown> {
-  const response = await fetch(url, options);
-  if (!response.ok) {
-    const error = apiErrorSchema.safeParse(await response.json().catch(() => null));
-    throw new Error(error.success ? error.data.error.message : `Request failed (HTTP ${response.status}).`);
-  }
-  return response.json();
-}
+const emailsUrl = "/emails";
 
 export async function listEmails(fromIndex: number, count: number, signal: AbortSignal) {
   return emailPageSchema.parse(await request(`${emailsUrl}?fromIndex=${fromIndex}&count=${count}`, { signal }));

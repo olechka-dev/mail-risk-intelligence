@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EmailPage, EmailRecord, ProcessingState } from "@mail-risk-intelligence/shared";
 import { getEmail, listEmails } from "../api/emails";
 import { AddEmailDialog } from "../components/AddEmailDialog";
 import { EmailDetail } from "../components/EmailDetail";
 import { InboxList } from "../components/InboxList";
+
+const KnowledgeGraphDialog = lazy(() => import("../components/KnowledgeGraphDialog"));
 
 const pageSize = 10;
 const refreshTimeout = 10_000;
@@ -26,6 +28,8 @@ export function InboxPage() {
   const [detail, setDetail] = useState<{ id: string; record?: EmailRecord; error?: string } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const graphButton = useRef<HTMLButtonElement>(null);
 
   function changePage(index: number, select?: string) {
     setPage(null);
@@ -104,7 +108,10 @@ export function InboxPage() {
         <path d="M12 2 21 6v7c0 5-3.7 9-9 11-5.3-2-9-6-9-11V6z" stroke="currentColor" strokeWidth="1.8" />
         <path d="m8.5 12.4 2.4 2.4 4.8-5.1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>Mail Risk Intelligence</h1>
-      <button ref={addButton} className="primary" onClick={() => setDialogOpen(true)}><span aria-hidden="true">+</span> Add email</button>
+      <div className="flex flex-wrap gap-2">
+        <button ref={graphButton} className="secondary" onClick={() => setGraphOpen(true)}>Show Knowledge Graph</button>
+        <button ref={addButton} className="primary" onClick={() => setDialogOpen(true)}><span aria-hidden="true">+</span> Add Email</button>
+      </div>
     </header>
     <main className="mailbox">
       <section aria-labelledby="inbox-heading" className="min-w-0">
@@ -117,6 +124,9 @@ export function InboxPage() {
       </section>
       {desktop && panel}
     </main>
+    {graphOpen && <Suspense fallback={<p role="status">Opening graph…</p>}>
+      <KnowledgeGraphDialog onClose={() => { setGraphOpen(false); graphButton.current?.focus(); }} />
+    </Suspense>}
     {dialogOpen && <AddEmailDialog onClose={() => { setDialogOpen(false); addButton.current?.focus(); }}
       onAccepted={id => changePage(0, id)} />}
   </div>;

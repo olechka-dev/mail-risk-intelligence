@@ -1,5 +1,7 @@
 import express from "express";
 import cors from "cors";
+import { GraphService } from "./graph/graph-service.js";
+import { createGraphController } from "./routes/graph-controller.js";
 import { IngestionService } from "./ingestion/ingestion-service.js";
 import { SeedInitializer } from "./ingestion/seed-initializer.js";
 import { extract } from "./pipeline/agents/extraction-agent.js";
@@ -16,6 +18,7 @@ const repository = new EmailRepository();
 app.locals.emailRepository = repository;
 const ingestionService = new IngestionService(repository);
 app.use("/api/emails", createEmailController(repository, ingestionService));
+app.use("/api/graph", createGraphController(new GraphService(repository)));
 const initializer = new SeedInitializer(ingestionService);
 const summary = await initializer.initialize();
 console.info("Seed ingestion summary:", summary);
