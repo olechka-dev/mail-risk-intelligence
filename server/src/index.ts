@@ -1,4 +1,5 @@
-import { app } from "./app.js";
+import express from "express";
+import cors from "cors";
 import { IngestionService } from "./ingestion/ingestion-service.js";
 import { SeedInitializer } from "./ingestion/seed-initializer.js";
 import { extract } from "./pipeline/agents/extraction-agent.js";
@@ -6,6 +7,10 @@ import { assess } from "./pipeline/agents/risk-agent.js";
 import { startPipeline } from "./pipeline/start-pipeline.js";
 import { createEmailController } from "./routes/email-controller.js";
 import { EmailRepository } from "./storage/email-repository.js";
+
+
+export const app = express();
+app.use(cors());
 
 const repository = new EmailRepository();
 app.locals.emailRepository = repository;

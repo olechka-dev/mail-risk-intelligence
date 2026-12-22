@@ -6,6 +6,8 @@ import { ExtractionAgentError } from "./agents/extraction-agent.js";
 import { RiskAgentError } from "./agents/risk-agent.js";
 import { AgentTimeoutError, runAgent } from "./run-agent.js";
 
+const pollingIntervalMs = 10_000;
+
 type PipelineRepository = Pick<EmailRepository, "claimNextQueued" | "saveExtraction" | "saveAnalysis" | "failStage">;
 
 function describeFailure(stage: ProcessingStage, error: unknown) {
@@ -40,7 +42,7 @@ export class PipelineOrchestrator {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.processNext(); }, 5000);
+    this.timer = setInterval(() => { void this.processNext(); }, pollingIntervalMs);
   }
 
   async stop(): Promise<void> {
