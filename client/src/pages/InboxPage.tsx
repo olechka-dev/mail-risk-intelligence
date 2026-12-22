@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { EmailPage, EmailRecord } from "@mail-risk-intelligence/shared";
+import { getEmail, listEmails } from "../api/emails";
+import { AddEmailDialog } from "../components/AddEmailDialog";
+import { EmailDetail } from "../components/EmailDetail";
+import { InboxList } from "../components/InboxList";
+
+const pageSize = 5;
+const desktopViewport = window.matchMedia("(width > 768px)");
+function subscribeViewport(update: () => void) {
+  desktopViewport.addEventListener("change", update);
+  return () => desktopViewport.removeEventListener("change", update);
+}
+
+export function InboxPage() {
+  const desktop = useSyncExternalStore(subscribeViewport, () => desktopViewport.matches);
+  const [request, setRequest] = useState<{ index: number; select?: string }>({ index: 0 });
+  const [page, setPage] = useState<EmailPage | null>(null);
+  const [pageError, setPageError] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ id: string; record?: EmailRecord; error?: string } | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  function changePage(index: number, select?: string) {
+    setPage(null);
+    setPageError("");
+    setSelected(null);
+    setDetail(null);
+    setRequest({ index, select });
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+    listEmails(request.index * pageSize, pageSize, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setPage(result);
+      setSelected(request.select ?? (desktopViewport.matches ? result.items[0]?.id ?? null : null));
+    }).catch(err => {
+      if (!controller.signal.aborted) setPageError(err instanceof Error ? err.message : "Unable to load inbox.");
+    });
+    return () => controller.abort();
+  }, [request]);
+
+  useEffect(() => {
+    if (desktop && !selected && page?.items.length) setSelected(page.items[0].id);
+  }, [desktop, page, selected]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    getEmail(selected, controller.signal).then(record => {
+      if (!controller.signal.aborted) setDetail({ id: selected, record });
+    }).catch(err => {
+      if (!controller.signal.aborted) setDetail({ id: selected, error: err instanceof Error ? err.message : "Unable to load email." });
+    });
+    return () => controller.abort();
+  }, [selected]);
+
+  const current = detail?.id === selected ? detail : null;
+  const panel = selected && <article id="email-detail" className="detail panel" aria-label="Email detail">
+    {current?.record ? <EmailDetail record={current.record} /> : current?.error ?
+      <p className="error" role="alert">{current.error}</p> : <p role="status" className="text-muted">Loading email…</p>}
+  </article>;
+
+  return <div className="shell">
+    <header className="topbar">
+      <h1><svg width="23" height="25" viewBox="0 0 24 26" fill="none" aria-hidden="true">
+        <path d="M12 2 21 6v7c0 5-3.7 9-9 11-5.3-2-9-6-9-11V6z" stroke="currentColor" strokeWidth="1.8" />
+        <path d="m8.5 12.4 2.4 2.4 4.8-5.1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>Mail Risk Intelligence</h1>
+      <button ref={addButton} className="primary" onClick={() => setDialogOpen(true)}><span aria-hidden="true">+</span> Add email</button>
+    </header>
+    <main className="mailbox">
+      <section aria-labelledby="inbox-heading" className="min-w-0">
+        <h2 id="inbox-heading" className="inbox-heading">Inbox {page && <span>{page.total}</span>}</h2>
+        {pageError ? <p role="alert" className="error">{pageError} <button className="underline" onClick={() => changePage(request.index)}>Try again</button></p> :
+          page ? <InboxList page={page} index={request.index} pageSize={pageSize} selected={selected} mobile={!desktop}
+            detail={panel} onSelect={id => setSelected(!desktop && id === selected ? null : id)} onPage={changePage} /> :
+            <p role="status" className="notice">Loading inbox…</p>}
+      </section>
+      {desktop && panel}
+    </main>
+    {dialogOpen && <AddEmailDialog onClose={() => { setDialogOpen(false); addButton.current?.focus(); }}
+      onAccepted={id => changePage(0, id)} />}
+  </div>;
+}

@@ -1,9 +1,8 @@
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig(({ mode }) => {
-  return {
-    plugins: [react()],
-    envDir: '..'
-  };
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  envDir: "..",
 });
