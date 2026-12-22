@@ -5,7 +5,8 @@ import { AddEmailDialog } from "../components/AddEmailDialog";
 import { EmailDetail } from "../components/EmailDetail";
 import { InboxList } from "../components/InboxList";
 
-const pageSize = 5;
+const pageSize = 10;
+const refreshTimeout = 10_000;
 function pending(status: ProcessingState["status"] | undefined) {
   return status === "queued" || status === "extracting" || status === "assessing";
 }
@@ -85,10 +86,10 @@ export function InboxPage() {
       } catch {
         if (!signal.aborted) setRefreshError("Could not refresh the inbox. Retrying…");
       } finally {
-        if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+        if (!signal.aborted) timer = window.setTimeout(refresh, refreshTimeout);
       }
     }
-    timer = window.setTimeout(refresh, 5000);
+    timer = window.setTimeout(refresh, refreshTimeout);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [request, needsRefresh, selected, selectedStatus]);
 

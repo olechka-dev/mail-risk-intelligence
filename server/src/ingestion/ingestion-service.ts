@@ -45,13 +45,17 @@ function normalize(input: IngestionInput) {
     };
   }
 
-  const originalText = input.kind === "paste" ? input.text : decodeUpload(input.filename, input.bytes);
-  if (originalText.includes("\0")) {
+  const text = input.kind === "paste" ? input.text : decodeUpload(input.filename, input.bytes);
+  if (text.includes("\0")) {
     throw new IngestionInputError("invalid_input", "The message contains binary data.");
   }
+  const bodyField = /^body:[ \t]*(?:\r?\n)?/im.exec(text);
+  const originalText = bodyField ? text.slice(bodyField.index + bodyField[0].length) : text;
+  const headers = readTextHeaders(bodyField ? text.slice(0, bodyField.index) : text);
+  
   return {
     source: input.kind === "paste" ? "paste" : "txt",
-    originalText, headers: readTextHeaders(originalText), attachments: [],
+    originalText, headers, attachments: [],
   };
 }
 

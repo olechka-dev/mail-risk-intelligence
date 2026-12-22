@@ -63,6 +63,21 @@ describe("IngestionService", () => {
     }
   });
 
+  it.each([
+    { marker: "body: ", newline: "\n" },
+    { marker: "Body:\r\n", newline: "\r\n" },
+  ])("extracts an explicit body for both paste and TXT ($marker)", async ({ marker, newline }) => {
+    const { service, insertOrReturnExisting } = setup();
+    const body = ["Subject: quoted subject", "", "Second paragraph."].join(newline);
+    const text = ["Date: 2026-07-15", "Subject: Outer subject", marker + body].join(newline);
+    await service.ingest({ kind: "paste", text });
+    await service.ingest({ kind: "upload", filename: "message.txt", bytes: Buffer.from(text) });
+    for (const [record] of insertOrReturnExisting.mock.calls) {
+      expect(record.originalText).toBe(body);
+      expect(record.headers).toEqual({ sentAt: "2026-07-15", subject: "Outer subject" });
+    }
+  });
+
   it("accepts plain messages with no recognizable headers", async () => {
     const { service, insertOrReturnExisting } = setup();
     const text = "Please see the following.\nFrom: quoted text";
