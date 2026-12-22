@@ -1,6 +1,7 @@
 import { app } from "./app.js";
 import { IngestionService } from "./ingestion/ingestion-service.js";
 import { SeedInitializer } from "./ingestion/seed-initializer.js";
+import { startPipeline } from "./pipeline/start-pipeline.js";
 import { createEmailController } from "./routes/email-controller.js";
 import { EmailRepository } from "./storage/email-repository.js";
 
@@ -11,8 +12,16 @@ app.use("/api/emails", createEmailController(repository, ingestionService));
 const initializer = new SeedInitializer(ingestionService);
 const summary = await initializer.initialize();
 console.info("Seed ingestion summary:", summary);
+const pipeline = startPipeline(repository);
 
 const port = Number(process.env.PORT ?? 3000);
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`API listening on port ${port}`);
 });
+
+function shutdown() {
+  void pipeline?.stop();
+  server.close();
+}
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);

@@ -1,0 +1,71 @@
+import { extractionSchema, riskAnalysisSchema } from "@mail-risk-intelligence/shared";
+import { TransientAgentError, type PipelineAgents, type ProcessingStage } from "../contracts/pipeline-agents.js";
+import type { EmailRepository } from "../storage/email-repository.js";
+import { AgentTimeoutError, runAgent } from "./run-agent.js";
+
+type PipelineRepository = Pick<EmailRepository, "claimNextQueued" | "saveExtraction" | "saveAnalysis" | "failStage">;
+
+function describeFailure(stage: ProcessingStage, error: unknown) {
+  const name = stage === "extracting" ? "Extraction" : "Risk assessment";
+  if (error instanceof AgentTimeoutError) return { category: "timeout", reason: `${name} timed out.` };
+  if (error instanceof SyntaxError || (error instanceof Error && error.name === "ZodError")) {
+    return { category: "invalid_output", reason: `${name} returned invalid output.` };
+  }
+  if (error instanceof TransientAgentError) {
+    return { category: "provider_unavailable", reason: `${name} failed because the provider was unavailable.` };
+  }
+  return { category: "stage_error", reason: `${name} could not be completed.` };
+}
+
+export class PipelineOrchestrator {
+  private timer?: NodeJS.Timeout;
+  private active?: Promise<void>;
+
+  constructor(private readonly repository: PipelineRepository, private readonly agents: PipelineAgents) {}
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => { void this.processNext(); }, 5000);
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    await this.active;
+  }
+
+  processNext(): Promise<void> {
+    if (this.active) return this.active;
+
+    this.active = this.processRecord()
+      .catch(logRepositoryError)
+      .finally(() => { this.active = undefined; });
+    return this.active;
+  }
+
+  private async processRecord(): Promise<void> {
+    const record = await this.repository.claimNextQueued();
+    if (!record) return;
+
+    const { id, originalText, headers, attachments } = record;
+    let stage: ProcessingStage = "extracting";
+    try {
+      const rawExtraction = await runAgent(signal => this.agents.extract({ originalText, headers, attachments }, signal));
+      const extraction = this.repository.saveExtraction(id, extractionSchema.parse(rawExtraction));
+      stage = "assessing";
+      const rawAnalysis = await runAgent(signal => this.agents.assess(extraction, signal));
+      this.repository.saveAnalysis(id, riskAnalysisSchema.parse(rawAnalysis));
+    } catch (error) {
+      const { category, reason } = describeFailure(stage, error);
+      console.error("Email processing failed.", { id, stage, category });
+      this.repository.failStage(id, stage, reason);
+    }
+  }
+}
+
+function logRepositoryError(error: unknown) {
+  console.error("Pipeline repository operation failed.", {
+    category: "repository_error",
+    errorType: error instanceof Error ? error.name : "unknown",
+  });
+}

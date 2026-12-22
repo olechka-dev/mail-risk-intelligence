@@ -1,7 +1,8 @@
 import {
-  emailRecordSchema, type EmailPage, type EmailRecord, type EmailSummary,
+  emailRecordSchema, type EmailPage, type EmailRecord, type EmailSummary, type Extraction, type RiskAnalysis,
 } from "@mail-risk-intelligence/shared";
 import type { IngestionResult, IngestionWriter } from "../contracts/ingestion-writer.js";
+import type { ProcessingStage } from "../contracts/pipeline-agents.js";
 
 function summarize(record: EmailRecord): EmailSummary {
   const { headers, extraction } = record;
@@ -53,6 +54,30 @@ export class EmailRepository implements IngestionWriter {
   async getById(id: string): Promise<EmailRecord | null> {
     const record = this.records.get(id);
     return record ? structuredClone(record) : null;
+  }
+
+  private updateStage(id: string, expected: ProcessingStage, changes: Pick<EmailRecord, "processing"> &
+    Partial<Pick<EmailRecord, "extraction" | "analysis">>): EmailRecord {
+    const current = this.records.get(id);
+    if (current?.processing.status !== expected) {
+      throw new Error(`Cannot update email ${id}: expected stage ${expected}.`);
+    }
+    const updated = emailRecordSchema.parse({ ...current, ...changes });
+    this.records.set(id, updated);
+    return updated;
+  }
+
+  saveExtraction(id: string, extraction: Extraction): Extraction {
+    const updated = this.updateStage(id, "extracting", { extraction, processing: { status: "assessing" } });
+    return structuredClone(updated.extraction!);
+  }
+
+  saveAnalysis(id: string, analysis: RiskAnalysis): void {
+    this.updateStage(id, "assessing", { analysis, processing: { status: "complete" } });
+  }
+
+  failStage(id: string, stage: ProcessingStage, reason: string): void {
+    this.updateStage(id, stage, { processing: { status: "failed", stage, reason } });
   }
 
   async listEmails(fromIndex: number, count: number): Promise<EmailPage> {

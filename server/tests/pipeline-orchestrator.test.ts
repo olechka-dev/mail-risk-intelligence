@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
+import { TransientAgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
+import { PipelineOrchestrator } from "../src/pipeline/pipeline-orchestrator.js";
+import { startPipeline } from "../src/pipeline/start-pipeline.js";
+import { EmailRepository } from "../src/storage/email-repository.js";
+
+// Route the retry delay through the same fake clock as the stage deadline.
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (delay: number) => new Promise<void>(resolve => setTimeout(resolve, delay)),
+}));
+
+const extraction: Extraction = {
+  sender: null, recipients: null, subject: null, sentAt: null, summary: "Invoice attached.",
+  facts: [{ kind: "amount", value: "10", source: { kind: "attachment", filename: "invoice.txt", text: "10" } }],
+};
+const analysis: RiskAnalysis = { level: "low", rationale: "Routine invoice.", tags: [], entities: [], relationships: [] };
+
+function setup() {
+  const repo = new EmailRepository();
+  function enqueue(id: string) {
+    repo.insertOrReturnExisting({
+      id, receivedAt: "2026-06-01T00:00:00Z", source: "paste", originalText: "See attached.",
+      headers: { sender: "Sam" }, attachments: [{ filename: "invoice.txt", extractedText: "Total: 10" }],
+      processing: { status: "queued" },
+    });
+  }
+  const agents = {
+    extract: vi.fn<PipelineAgents["extract"]>().mockResolvedValue(extraction),
+    assess: vi.fn<PipelineAgents["assess"]>().mockResolvedValue(analysis),
+  };
+  return { repo, enqueue, agents, worker: new PipelineOrchestrator(repo, agents) };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("PipelineOrchestrator", () => {
+  it("claims at five-second intervals, persists extraction before B, and drains the active cycle on stop", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    const claim = vi.spyOn(repo, "claimNextQueued");
+    worker.start();
+    worker.start();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(claim).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(claim).toHaveBeenCalledTimes(1);
+    enqueue("first");
+    enqueue("second");
+    let finish!: (value: unknown) => void;
+    agents.extract.mockResolvedValueOnce(JSON.stringify({ ...extraction, summary: "  Invoice attached.  " }));
+    agents.assess.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(agents.extract).toHaveBeenCalledWith({
+      originalText: "See attached.", headers: { sender: "Sam" },
+      attachments: [{ filename: "invoice.txt", extractedText: "Total: 10" }],
+    }, expect.any(AbortSignal));
+    const saved = await repo.getById("first");
+    expect(saved).toMatchObject({ processing: { status: "assessing" }, extraction });
+    expect(agents.assess).toHaveBeenCalledWith(saved!.extraction, expect.any(AbortSignal));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(claim).toHaveBeenCalledTimes(2);
+    const stopping = worker.stop();
+    finish(JSON.stringify(analysis));
+    await stopping;
+    await worker.stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await repo.getById("first")).toMatchObject({ processing: { status: "complete" }, analysis });
+    expect((await repo.getById("second"))?.processing.status).toBe("queued");
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["malformed JSON", "{"],
+    ["invalid fields", { summary: "Missing fields" }],
+    ["unknown attachment", { ...extraction, facts: [{ ...extraction.facts[0], source: {
+      kind: "attachment", filename: "unknown.txt", text: "10",
+    } }] }],
+  ])("records extraction failure for %s and processes the next email", async (_label, output) => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("first");
+    enqueue("second");
+    agents.extract.mockResolvedValueOnce(output);
+    await worker.processNext();
+    expect(agents.assess).not.toHaveBeenCalled();
+    expect((await repo.getById("first"))?.processing).toEqual({
+      status: "failed", stage: "extracting", reason: "Extraction returned invalid output.",
+    });
+    await worker.processNext();
+    expect((await repo.getById("second"))?.processing.status).toBe("complete");
+  });
+
+  it("keeps extraction on invalid B output and rejects stale stage writes", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    expect(() => repo.saveExtraction("id", extraction)).toThrow();
+    agents.assess.mockResolvedValue({ ...analysis, relationships: [{ fromId: "a", toId: "b", predicate: "knows" }] });
+    await worker.processNext();
+    const saved = await repo.getById("id");
+    expect(saved).toMatchObject({ processing: { status: "failed", stage: "assessing" }, extraction });
+    expect(saved?.analysis).toBeUndefined();
+    expect(() => repo.saveAnalysis("id", analysis)).toThrow();
+    expect(() => repo.failStage("id", "assessing", "Late response")).toThrow();
+    expect(await repo.getById("id")).toEqual(saved);
+  });
+
+  it("aborts a hung assessment at its deadline and ignores a late result", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    let finish!: (value: unknown) => void;
+    agents.assess.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const pending = worker.processNext();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await pending;
+    expect(agents.assess.mock.calls[0][1].aborted).toBe(true);
+    finish(analysis);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await repo.getById("id")).toMatchObject({ extraction, processing: {
+      status: "failed", stage: "assessing", reason: "Risk assessment timed out.",
+    } });
+  });
+
+  it("honors a transient retry delay and shares one deadline between attempts", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    agents.extract.mockRejectedValueOnce(new TransientAgentError(2000)).mockImplementationOnce(() => new Promise(() => {}));
+    const pending = worker.processNext();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(agents.extract).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(agents.extract).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(28_000);
+    await pending;
+    expect((await repo.getById("id"))?.processing).toMatchObject({ stage: "extracting", reason: "Extraction timed out." });
+  });
+
+  it("skips a retry when the event loop resumes after the stage deadline", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    agents.extract.mockRejectedValueOnce(new TransientAgentError(100));
+    const pending = worker.processNext();
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Simulate elapsed time while both timer callbacks are still waiting to run.
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+
+    expect(agents.extract).toHaveBeenCalledTimes(1);
+    expect(agents.extract.mock.calls[0][1].aborted).toBe(true);
+    expect(agents.assess).not.toHaveBeenCalled();
+    expect((await repo.getById("id"))?.processing).toMatchObject({ status: "failed", reason: "Extraction timed out." });
+  });
+
+  it("bounds retries and declines delays outside the stage budget", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("a");
+    enqueue("b");
+    agents.assess.mockRejectedValueOnce(new TransientAgentError(30_000)).mockRejectedValue(new TransientAgentError(10));
+    await worker.processNext();
+    expect(agents.assess).toHaveBeenCalledTimes(1);
+    const next = worker.processNext();
+    await vi.advanceTimersByTimeAsync(10);
+    await next;
+    expect(agents.assess).toHaveBeenCalledTimes(3);
+    expect((await repo.getById("b"))?.processing).toMatchObject({ status: "failed", stage: "assessing" });
+  });
+
+  it("recovers from an unexpected claim error on the next tick", async () => {
+    const { worker, repo, enqueue } = setup();
+    enqueue("id");
+    vi.spyOn(repo, "claimNextQueued").mockRejectedValueOnce(new Error("Storage unavailable"));
+    worker.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await repo.getById("id"))?.processing.status).toBe("complete");
+    await worker.stop();
+  });
+
+  it("starts polling only when configuration and adapters are available", async () => {
+    const { repo, agents, enqueue } = setup();
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("GROQ_API_KEY", "");
+    vi.stubEnv("GROQ_MODEL", "test");
+    enqueue("id");
+    expect(startPipeline(repo, agents)).toBeUndefined();
+    vi.stubEnv("GROQ_API_KEY", "test");
+    expect(startPipeline(repo)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await repo.getById("id"))?.processing.status).toBe("queued");
+    const worker = startPipeline(repo, agents);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await repo.getById("id"))?.processing.status).toBe("complete");
+    await worker!.stop();
+  });
+});
