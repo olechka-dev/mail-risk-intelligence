@@ -1,31 +1,32 @@
 # Mail Risk Intelligence
 
-Mail Risk Intelligence helps a reviewer triage a mailbox. Paste an email or upload a TXT, EML, or PDF file to see its content alongside extracted facts, a risk rating and rationale, and the people and organizations involved. **Show Knowledge Graph** connects entities across completed analyses and lets you open the emails behind each relationship.
+A mailbox triage app for compliance reviewers. It extracts facts from emails and attachments, assesses risk, and links people and organizations across messages in an interactive knowledge graph.
 
 ## Run locally
 
-Use Node.js 22.12 or later in the 22.x series, or Node.js 24 or newer, with npm. Run the commands from the repository root.
+From the repository root, use npm with Node.js 22.12+ (22.x) or 24+. Copy `.env.example` to `.env` and set `GROQ_API_KEY` and `GROQ_MODEL` to use a Groq model with strict JSON Schema support. If either is blank, the inbox runs and emails remain queued.
 
-1. Install all three workspaces with `npm ci`.
-2. If you do not already have a root `.env`, copy [.env.example](.env.example) to `.env`. Use `Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` in a POSIX shell.
-3. For analysis, set `GROQ_API_KEY` to your server-side Groq key and `GROQ_MODEL` to a model available to your account that supports strict JSON Schema output. With either setting blank, you can still browse the seed mailbox and add emails. The worker stays idle and emails remain queued.
-4. Run `npm run dev` to start Vite and Express together. Open the local URL printed by Vite, usually [localhost:5173](http://localhost:5173). To check the API directly, open the [first inbox page](http://localhost:3000/api/emails?fromIndex=0&count=10).
+```sh
+npm ci
+npm run dev
+```
 
-The example configuration runs the API on port `3000`. If you change `PORT`, update the port in `VITE_API_URL` as well. Restart the dev processes after changing `.env`.
+Vite serves the client at `http://localhost:5173` by default. The Express API defaults to `http://localhost:3000/api`.
 
-On startup, the server imports the seed emails and prints an ingestion summary. The default `SEED_MAILBOX_PATH=data/mock_mailbox_data.json` is relative to `server/` when using the npm scripts. [Mock mailbox](server/data/mock_mailbox_data.json)
+## Architecture
 
-## Architecture and processing
+The React client (`client/`) talks to an Express modular monolith (`server/`). Both use the Zod schemas and TypeScript types in `shared/`.
 
-| Workspace | Responsibility |
-| --- | --- |
-| `client/` | React, TypeScript, Vite, and Tailwind CSS. Displays the paginated inbox, email details, upload dialog, and React Flow knowledge graph. |
-| `server/` | Node.js and Express. The seed initializer and email API use the same ingestion service to decode input and queue records in the in-memory repository. The processing worker runs in the same process. |
-| `shared/` | Zod schemas and inferred TypeScript types used by the API, pipeline, and client. |
+**Two paths into one inbox.** At startup, `SeedInitializer` reads the configured mock mailbox and submits each JSON record to `IngestionService`. During use, `EmailController` sends pasted text and file uploads from `POST /api/emails` to that same service. Ingestion decodes uploads, normalizes headers, body and attachment text, and inserts a queued record into `EmailRepository`. The repository owns the mailbox and its FIFO processing queue.
 
-**Orchestrator polling.** Every 10 seconds, an idle worker claims the oldest queued email. Agent A sends its headers, text, and readable attachment content to Groq for extraction. The worker validates and saves the result, then passes that extraction to Agent B for risk assessment, entities, and directed relationships. One email runs at a time through `queued → extracting → assessing → complete`. A failed stage records its reason and the worker continues with the next email. If assessment fails, the extraction is still available.
+**Two agents per email.** `PipelineOrchestrator` polls the repository every 10 seconds, claims one queued email, and runs two Groq agents in sequence.
 
-**Client polling.** While an email on the displayed inbox page or in the selected detail is pending, the client refreshes the page summaries about every 10 seconds. It refetches the selected detail when its processing stage changes. Polling stops when the displayed records and selection are complete or failed. Opening the knowledge graph makes a separate request to `GET /api/graph`, which builds the graph from completed analyses.
+1. **Extraction agent** reads the email and attachment text and returns structured headers, a short summary, and facts such as amounts, dates and account references.
+2. **Risk and graph agent** receives the validated extraction and returns a risk level, rationale, tags, entities and directed relationships.
+
+The orchestrator validates and saves each stage’s output before advancing. If a stage fails, it records the stage and reason and continues with the next email.
+
+**Reading results.** The client polls the email API about every 10 seconds while displayed emails are pending, refreshing the inbox and selected detail. Opening the graph calls `GET /api/graph`. `GraphService` aggregates completed analyses on demand and links nodes and relationships back to their source emails.
 
 ## Assumptions and constraints
 
@@ -37,9 +38,4 @@ On startup, the server imports the seed emails and prints an ingestion summary. 
 
 ## Development commands
 
-| Command | Purpose |
-| --- | --- |
-| `npm run dev:client` / `npm run dev:server` | Start either application independently in watch mode. |
-| `npm run build` | Build the shared package, server, and client. |
-| `npm run typecheck` | Check TypeScript across the workspaces. |
-| `npm test` | Run the server's Vitest suite. |
+`npm run build` builds all workspaces. Run `npm run typecheck` for TypeScript checks and `npm test` for the server’s Vitest suite.
