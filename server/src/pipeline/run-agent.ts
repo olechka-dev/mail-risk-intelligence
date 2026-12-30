@@ -2,12 +2,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AgentError } from "../contracts/pipeline-agents.js";
 
 type AgentCall<T> = (signal: AbortSignal) => Promise<T>;
+type OnRetry = (error: AgentError, delayMs: number) => void;
 
-export function runAgent<T>(invoke: AgentCall<T>): Promise<T> {
-  return withTimeout(30_000, (signal, checkDeadline) => invokeWithRetry(invoke, signal, checkDeadline));
+export function runAgent<T>(invoke: AgentCall<T>, onRetry?: OnRetry): Promise<T> {
+  return withTimeout(30_000, (signal, checkDeadline) => invokeWithRetry(invoke, signal, checkDeadline, onRetry));
 }
 
-async function invokeWithRetry<T>(invoke: AgentCall<T>, signal: AbortSignal, checkDeadline: () => number) {
+async function invokeWithRetry<T>(invoke: AgentCall<T>, signal: AbortSignal, checkDeadline: () => number, onRetry?: OnRetry) {
   try {
     return await invoke(signal);
   } catch (error) {
@@ -15,6 +16,7 @@ async function invokeWithRetry<T>(invoke: AgentCall<T>, signal: AbortSignal, che
     const delay = error.retryAfterMs ?? 1000;
     const remainingMs = checkDeadline();
     if (!Number.isFinite(delay) || delay < 0 || delay >= remainingMs) throw error;
+    onRetry?.(error, delay);
     await sleep(delay, undefined, { signal });
     checkDeadline();
     return invoke(signal);
@@ -27,7 +29,7 @@ async function withTimeout<T>(
 ) {
   const controller = new AbortController();
   const expiresAt = performance.now() + timeoutMs;
-  const error = new AgentError("timeout", "Model call timed out.");
+  const error = new AgentError("timeout", `Model call exceeded the ${timeoutMs} ms stage deadline.`);
 
   // A delayed timer can let a retry or result arrive before the timeout callback runs.
   function checkDeadline() {

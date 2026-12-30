@@ -6,6 +6,7 @@ import { bootstrap } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
 import { startServer } from "../src/index.js";
 import { pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
+import { captureLogs } from "./capture-logs.js";
 
 const seedMailboxPath = "data/mock_mailbox_data.json";
 
@@ -19,8 +20,10 @@ it("reads a trimmed configuration once and defaults the port to 3000", () => {
   const env = { GROQ_API_KEY: " key ", GROQ_MODEL: " model ", SEED_MAILBOX_PATH: " mail.json " };
   const config = loadConfig(env);
   env.GROQ_MODEL = "changed";
-  expect(config).toEqual({ port: 3000, seedMailboxPath: "mail.json", groq: { key: "key", model: "model" } });
+  expect(config).toEqual({ port: 3000, logFormat: "pretty", seedMailboxPath: "mail.json", groq: { key: "key", model: "model" } });
   expect(loadConfig({ PORT: "0" }).port).toBe(0);
+  expect(loadConfig({ NODE_ENV: "production" }).logFormat).toBe("json");
+  expect(() => loadConfig({ LOG_FORMAT: "invalid" })).toThrow("LOG_FORMAT");
 });
 
 it.each(["", "-1", "1.5", "65536", "3000abc"])("rejects invalid PORT %j", PORT => {
@@ -30,7 +33,7 @@ it.each(["", "-1", "1.5", "65536", "3000abc"])("rejects invalid PORT %j", PORT =
 it("constructs an idle app without seeding, polling or registering signal handlers", async () => {
   const signals = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
   const interval = vi.spyOn(globalThis, "setInterval");
-  const { repository, pipeline } = bootstrap({ port: 0, seedMailboxPath, groq: { key: "test", model: "test" } });
+  const { repository, pipeline } = bootstrap({ port: 0, seedMailboxPath, groq: { key: "test", model: "test" } }, captureLogs().log);
   expect(pipeline).toBeDefined();
   expect(await repository.listEmails(0, 10)).toEqual({ items: [], total: 0 });
   expect(interval).not.toHaveBeenCalled();
@@ -38,11 +41,10 @@ it("constructs an idle app without seeding, polling or registering signal handle
 });
 
 it("serves the seeded inbox and graph without running a worker when Groq is unconfigured", async () => {
-  vi.spyOn(console, "info").mockImplementation(() => {});
   const config = loadConfig({ PORT: "0", SEED_MAILBOX_PATH: seedMailboxPath, GROQ_API_KEY: "key", GROQ_MODEL: " " });
   expect(config.groq).toBeUndefined();
   expect(loadConfig({ GROQ_MODEL: "model" }).groq).toBeUndefined();
-  const { server, stop } = await startServer(config);
+  const { server, stop } = await startServer(config, captureLogs().log);
   onTestFinished(stop);
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   const page = emailPageSchema.parse(await (await fetch(url + "/emails")).json());
@@ -53,7 +55,6 @@ it("serves the seeded inbox and graph without running a worker when Groq is unco
 
 it("closes HTTP and waits for the active assessment before finishing shutdown", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  vi.spyOn(console, "info").mockImplementation(() => {});
   const completion = (output: unknown) => Response.json({
     choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output) } }],
   });
@@ -62,7 +63,7 @@ it("closes HTTP and waits for the active assessment before finishing shutdown", 
     .mockResolvedValueOnce(completion({ sender: null, recipients: null, sentAt: null, subject: null, summary: "Test", facts: [] }))
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   vi.stubGlobal("fetch", fetchMock);
-  const { server, stop } = await startServer({ port: 0, seedMailboxPath, groq: { key: "test", model: "test" } });
+  const { server, stop } = await startServer({ port: 0, seedMailboxPath, groq: { key: "test", model: "test" } }, captureLogs().log);
   onTestFinished(async () => { if (server.listening) await stop(); });
   await vi.advanceTimersByTimeAsync(pollingIntervalMs);
   expect(fetchMock).toHaveBeenCalledTimes(2);

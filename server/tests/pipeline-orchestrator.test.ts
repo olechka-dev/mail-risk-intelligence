@@ -5,6 +5,7 @@ import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipelin
 import { runAgent } from "../src/pipeline/run-agent.js";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
+import { captureLogs } from "./capture-logs.js";
 
 // Route the retry delay through the same fake clock as the stage deadline.
 vi.mock("node:timers/promises", () => ({
@@ -30,12 +31,12 @@ function setup() {
     extract: vi.fn<PipelineAgents["extract"]>().mockResolvedValue(extraction),
     assess: vi.fn<PipelineAgents["assess"]>().mockResolvedValue(analysis),
   };
-  return { repo, enqueue, agents, worker: new PipelineOrchestrator(repo, agents) };
+  const { log, entries } = captureLogs();
+  return { repo, enqueue, agents, entries, worker: new PipelineOrchestrator(repo, agents, log) };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.clearAllTimers();
@@ -52,7 +53,7 @@ describe("PipelineOrchestrator", () => {
   it("sends only the separated body for extraction and rejects body evidence from the headers", async () => {
     const { repo, agents, worker } = setup();
     const text = "Subject: Pay $999\nBody: Please review.";
-    const { id } = await new IngestionService(repo).ingest({ kind: "paste", text });
+    const { id } = await new IngestionService(repo, captureLogs().log).ingest({ kind: "paste", text });
     agents.extract.mockResolvedValueOnce({ ...extraction, facts: [
       { kind: "amount", value: "$999", source: { kind: "body", text: "Pay $999" } },
     ] });
@@ -108,12 +109,17 @@ describe("PipelineOrchestrator", () => {
       kind: "attachment", filename: "unknown.txt", text: "10",
     } }] }],
   ])("records extraction failure for %s and processes the next email", async (_label, output) => {
-    const { worker, repo, enqueue, agents } = setup();
+    const { worker, repo, enqueue, agents, entries } = setup();
     enqueue("first");
     enqueue("second");
     agents.extract.mockResolvedValueOnce(output);
     await worker.processNext();
     expect(agents.assess).not.toHaveBeenCalled();
+    expect(entries[0]).toMatchObject({
+      event: "stage.failed", stage: "extracting", operation: "save", category: "invalid_output",
+      error: { type: "ValidationError", issues: [{ path: expect.stringContaining("extraction.facts."), message: expect.any(String) }] },
+    });
+    expect(JSON.stringify(entries)).not.toMatch(/\$999|unknown\.txt|Total:/);
     expect((await repo.getById("first"))?.processing).toEqual({
       status: "failed", stage: "extracting", reason: "Extraction returned invalid output.",
     });
@@ -151,8 +157,8 @@ describe("PipelineOrchestrator", () => {
     } });
   });
 
-  it("uses the shared error code for a provider refusal without retrying or exposing details", async () => {
-    const { worker, repo, enqueue, agents } = setup();
+  it("keeps adapter diagnostics in server logs and the public reason safe", async () => {
+    const { worker, repo, enqueue, agents, entries } = setup();
     enqueue("id");
     agents.assess.mockRejectedValue(new AgentError("refused", "Private adapter details"));
     await worker.processNext();
@@ -160,13 +166,15 @@ describe("PipelineOrchestrator", () => {
     expect((await repo.getById("id"))?.processing).toEqual({
       status: "failed", stage: "assessing", reason: "Risk assessment was declined by the provider.",
     });
-    expect(console.error).toHaveBeenCalledWith("Email processing failed.", {
-      id: "id", stage: "assessing", category: "refused",
+    expect(entries[0]).toMatchObject({ event: "stage.completed", stage: "extracting", attempt: 1 });
+    expect(entries[1]).toMatchObject({
+      event: "stage.failed", emailId: "id", stage: "assessing", category: "refused", durationMs: expect.any(Number),
+      attempt: 1, error: { message: "Private adapter details" },
     });
   });
 
   it("uses the pipeline's default retry delay when an agent supplies none", async () => {
-    const { worker, repo, enqueue, agents } = setup();
+    const { worker, repo, enqueue, agents, entries } = setup();
     enqueue("id");
     agents.extract.mockRejectedValueOnce(AgentError.unavailable());
     const pending = worker.processNext();
@@ -175,6 +183,11 @@ describe("PipelineOrchestrator", () => {
     await vi.advanceTimersByTimeAsync(1);
     await pending;
     expect(agents.extract).toHaveBeenCalledTimes(2);
+    expect(entries).toMatchObject([
+      { event: "stage.retry", stage: "extracting", attempt: 1, retryAfterMs: 1000 },
+      { event: "stage.completed", stage: "extracting", attempt: 2, durationMs: 1000 },
+      { event: "stage.completed", stage: "assessing", attempt: 1 },
+    ]);
     expect((await repo.getById("id"))?.processing.status).toBe("complete");
   });
 
@@ -225,13 +238,26 @@ describe("PipelineOrchestrator", () => {
   });
 
   it("recovers from an unexpected claim error on the next tick", async () => {
-    const { worker, repo, enqueue } = setup();
+    const { worker, repo, enqueue, entries } = setup();
     enqueue("id");
     vi.spyOn(repo, "claimNextQueued").mockRejectedValueOnce(new Error("Storage unavailable"));
     worker.start();
     await vi.advanceTimersByTimeAsync(pollingIntervalMs*2);
+    expect(entries[0]).toMatchObject({ event: "queue.failed", stage: "claim", error: { message: "Storage unavailable" } });
     expect((await repo.getById("id"))?.processing.status).toBe("complete");
     await worker.stop();
+  });
+
+  it("reports both storage errors when saving a result and recording the failure both fail", async () => {
+    const { worker, repo, enqueue, entries } = setup();
+    enqueue("id");
+    vi.spyOn(repo, "saveAnalysis").mockImplementation(() => { throw new Error("Write failed"); });
+    vi.spyOn(repo, "failStage").mockImplementation(() => { throw new Error("Update failed"); });
+    await worker.processNext();
+    expect(entries.slice(1)).toMatchObject([
+      { event: "stage.failed", stage: "assessing", operation: "save", category: "repository_error", error: { message: "Write failed" } },
+      { event: "stage.failure_not_saved", stage: "assessing", operation: "failStage", error: { message: "Update failed" } },
+    ]);
   });
 
   it("leaves mail queued until the worker starts", async () => {

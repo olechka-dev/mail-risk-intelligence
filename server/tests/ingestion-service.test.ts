@@ -3,11 +3,12 @@ import { seedMailboxSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { IngestionWriter } from "../src/contracts/email-repository.js";
 import { IngestionService, maxDecodedCharacters } from "../src/ingestion/ingestion-service.js";
+import { captureLogs } from "./capture-logs.js";
 
 function setup() {
   const insertOrReturnExisting = vi.fn<IngestionWriter["insertOrReturnExisting"]>()
     .mockImplementation(record => ({ outcome: "created", id: record.id, processing: record.processing }));
-  return { service: new IngestionService({ insertOrReturnExisting }), insertOrReturnExisting };
+  return { service: new IngestionService({ insertOrReturnExisting }, captureLogs().log), insertOrReturnExisting };
 }
 
 const fixturePath = new URL("../data/mock_mailbox_data.json", import.meta.url);

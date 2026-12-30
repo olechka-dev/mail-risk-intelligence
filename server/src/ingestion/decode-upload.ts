@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import { simpleParser } from "mailparser";
 import { AttachmentIssue, type Attachment } from "@mail-risk-intelligence/shared";
-import { IngestionInputError } from "./ingestion-input-error.js";
+import { ApplicationError } from "../application-error.js";
 import { findBodyField } from "./text-headers.js";
 
 interface DecodedUpload {
@@ -15,8 +15,8 @@ interface DecodedUpload {
 function readUtf8(bytes: Uint8Array): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new IngestionInputError("invalid_input", "The .txt file must contain UTF-8 text.");
+  } catch (cause) {
+    throw new ApplicationError("invalid_input", "The .txt file must contain UTF-8 text.", { cause });
   }
 }
 
@@ -25,15 +25,17 @@ async function readPdf(bytes: Uint8Array): Promise<string> {
   let pages: string[];
   try {
     ({ text: pages } = await extractText(new Uint8Array(bytes)));
-  } catch {
-    throw new IngestionInputError("invalid_input", "Could not read the PDF. Provide a valid PDF without a password.");
+  } catch (cause) {
+    throw new ApplicationError("invalid_input", "Could not read the PDF. Provide a valid PDF without a password.", { cause });
   }
   const text = pages.join("\n");
-  if (!text.trim()) throw new IngestionInputError("invalid_input", "The PDF contains no selectable text.");
+  if (!text.trim()) throw new ApplicationError("invalid_input", "The PDF contains no selectable text.");
   return text;
 }
 
-async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
+type AttachmentErrorHandler = (index: number, error: Error) => void;
+
+async function readEml(bytes: Uint8Array, onAttachmentError: AttachmentErrorHandler): Promise<DecodedUpload> {
   let message = Buffer.from(bytes);
   // Some exported messages use the TXT-style Body: field in place of the MIME blank line.
   // Latin-1 keeps byte offsets intact while locating the boundary, without decoding the payload.
@@ -42,9 +44,9 @@ async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
     message = Buffer.concat([message.subarray(0, marker.index), Buffer.from("\r\n"), message.subarray(marker.index)]);
   }
   const mail = await simpleParser(message, { skipTextToHtml: true, keepCidLinks: true })
-    .catch(() => { throw new IngestionInputError("invalid_input", "Could not read the EML message."); });
+    .catch(cause => { throw new ApplicationError("invalid_input", "Could not read the EML message.", { cause }); });
   if (!marker && !mail.headerLines.some(field => field.key)) {
-    throw new IngestionInputError("invalid_input", "The EML file has no message headers.");
+    throw new ApplicationError("invalid_input", "The EML file has no message headers.");
   }
 
   // Use decoded names and subject, but leave date interpretation to the TXT header parser.
@@ -68,11 +70,13 @@ async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
         attachments.push({ filename, status: AttachmentIssue.Unsupported });
         continue;
       }
-      attachments.push(extractedText.trim() && !extractedText.includes("\0")
-        ? { filename, status: "extracted", extractedText }
-        : { filename, status: AttachmentIssue.Unreadable });
+      if (!extractedText.trim() || extractedText.includes("\0")) {
+        throw new ApplicationError("invalid_input", "Attachment text is blank or binary.");
+      }
+      attachments.push({ filename, status: "extracted", extractedText });
     } catch (error) {
-      if (!(error instanceof IngestionInputError)) throw error;
+      if (!(error instanceof ApplicationError)) throw error;
+      onAttachmentError(attachments.length, error);
       attachments.push({ filename, status: AttachmentIssue.Unreadable });
     }
   }
@@ -83,11 +87,11 @@ async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
   };
 }
 
-export async function decodeUpload(filename: string, bytes: Uint8Array): Promise<DecodedUpload> {
+export async function decodeUpload(filename: string, bytes: Uint8Array, onAttachmentError: AttachmentErrorHandler): Promise<DecodedUpload> {
   switch (extname(filename).toLowerCase()) {
     case ".txt": return { source: "txt", text: readUtf8(bytes), attachments: [] };
     case ".pdf": return { source: "pdf", text: await readPdf(bytes), attachments: [] };
-    case ".eml": return readEml(bytes);
-    default: throw new IngestionInputError("unsupported_format", "Upload a TXT, EML, or PDF file.");
+    case ".eml": return readEml(bytes, onAttachmentError);
+    default: throw new ApplicationError("unsupported_format", "Upload a TXT, EML, or PDF file.");
   }
 }

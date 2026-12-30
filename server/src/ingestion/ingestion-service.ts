@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { AttachmentIssue, emailRecordSchema, rawEmailSchema, type EmailRecord } from "@mail-risk-intelligence/shared";
 import type { IngestionResult, IngestionWriter } from "../contracts/email-repository.js";
 import { decodeUpload } from "./decode-upload.js";
-import { IngestionInputError } from "./ingestion-input-error.js";
+import { ApplicationError } from "../application-error.js";
+import { elapsedMs, type Logger } from "../logger.js";
 import { findBodyField, readTextHeaders } from "./text-headers.js";
-export { IngestionInputError } from "./ingestion-input-error.js";
 
 export type IngestionInput =
   | { kind: "seed"; row: unknown }
@@ -21,10 +21,10 @@ function decodedLength({ originalText, bodyStart = 0, headers, attachments }: Em
   return originalText.length - bodyStart + headerLength + attachmentLength;
 }
 
-async function normalize(input: IngestionInput) {
+async function normalize(input: IngestionInput, onAttachmentError: (index: number, error: Error) => void) {
   if (input.kind === "seed") {
     const parsed = rawEmailSchema.safeParse(input.row);
-    if (!parsed.success) throw new IngestionInputError("invalid_input", parsed.error.message);
+    if (!parsed.success) throw new ApplicationError("invalid_input", "Invalid seed email.", { cause: parsed.error });
     const row = parsed.data;
     return {
       source: "seed", seedId: row.id, originalText: row.body,
@@ -40,9 +40,9 @@ async function normalize(input: IngestionInput) {
 
   const { source, text, headerText, bodyStart, attachments } = input.kind === "paste"
     ? { source: "paste", text: input.text, headerText: undefined, bodyStart: undefined, attachments: [] }
-    : await decodeUpload(input.filename, input.bytes);
+    : await decodeUpload(input.filename, input.bytes, onAttachmentError);
   if (text.includes("\0")) {
-    throw new IngestionInputError("invalid_input", "The message contains binary data.");
+    throw new ApplicationError("invalid_input", "The message contains binary data.");
   }
   if (headerText !== undefined) {
     return { source, originalText: text, bodyStart, headers: readTextHeaders(headerText), attachments };
@@ -53,19 +53,26 @@ async function normalize(input: IngestionInput) {
 }
 
 export class IngestionService {
-  constructor(private readonly writer: IngestionWriter) {}
+  constructor(private readonly writer: IngestionWriter, private readonly log: Logger) {}
 
   async ingest(input: IngestionInput): Promise<IngestionResult> {
+    const start = performance.now();
+    const id = randomUUID();
+    const normalized = await normalize(input, (attachmentIndex, error) => {
+      this.log.warn({
+        event: "attachment.failed", stage: "attachment.decode", category: "unreadable",
+        emailId: id, attachmentIndex, durationMs: elapsedMs(start), error,
+      }, "Could not read an attachment. Continuing with the rest of the email.");
+    });
     const record = emailRecordSchema.safeParse({
-      ...await normalize(input),
-      id: randomUUID(),
+      ...normalized, id,
       receivedAt: new Date().toISOString(),
       processing: { status: "queued" },
     });
-    if (!record.success) throw new IngestionInputError("invalid_input", record.error.message);
+    if (!record.success) throw new ApplicationError("invalid_input", "Provide valid message text or a readable attachment.", { cause: record.error });
     if (decodedLength(record.data) > maxDecodedCharacters) {
       const limit = maxDecodedCharacters.toLocaleString("en-US");
-      throw new IngestionInputError("too_large", `Decoded email and attachments exceed the limit of ${limit} characters.`);
+      throw new ApplicationError("too_large", `Decoded email and attachments exceed the limit of ${limit} characters.`);
     }
     return this.writer.insertOrReturnExisting(record.data);
   }

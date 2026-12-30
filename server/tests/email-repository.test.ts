@@ -2,6 +2,7 @@ import { emailPageSchema, type EmailRecord, type Extraction } from "@mail-risk-i
 import { describe, expect, it } from "vitest";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
+import { captureLogs } from "./capture-logs.js";
 
 function email(id: string, fields: Partial<EmailRecord> = {}): EmailRecord {
   return {
@@ -18,7 +19,7 @@ const extraction: Extraction = {
 describe("InMemoryEmailRepository", () => {
   it("deduplicates simultaneous seed imports and preserves state and order on reimport", async () => {
     const repo = new InMemoryEmailRepository();
-    const service = new IngestionService(repo);
+    const service = new IngestionService(repo, captureLogs().log);
     const row = {
       id: "seed-1", from: "Sam", to: [], subject: "Original", date: "2026-05-01T00:00:00Z",
       body: "Message", attachments: [],

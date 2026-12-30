@@ -34,6 +34,18 @@ Before assessment, each fact’s quote must appear in the cited email body or a 
 
 **Reading results.** The client polls the email API about every 10 seconds while displayed emails are pending, refreshing the inbox and selected detail. Opening the graph calls `GET /api/graph`. `GraphService` aggregates completed analyses on demand and links nodes and relationships back to their source emails.
 
+## Server diagnostics
+
+`npm run dev` prints compact Pino events with expanded error details in the server console. Set `LOG_FORMAT=json` for one JSON object per line. JSON is the default with `NODE_ENV=production`. Set `LOG_FORMAT=pretty` to select the console format explicitly.
+
+To trace a submission, find the response's `X-Request-Id` in the logs. The `http.accepted` event connects that request to an `emailId`. For seed data, start with `seed.ingested`. Search for the same email ID to follow extraction and risk assessment.
+
+- `stage.completed` means the result passed validation and was saved. `stage.retry` records the failed attempt and the delay before retrying. `stage.failed` records a terminal failure. Attempts start at 1 for each stage. The stage's `durationMs` includes time spent waiting to retry.
+- On failure, check `stage`, `operation`, `category` and `error.message`. For example, `extracting` with operation `save` and category `invalid_output` can mean that a quote failed evidence validation. Look for field paths and reasons in `issues` on the error or its cause.
+- For a Groq rejection, `error.provider` includes the original diagnostic message, status, type, code and provider request ID when available. Transport failures retain their underlying `error.cause`. The provider request ID identifies one model call and is separate from the API's request ID.
+
+Express error middleware maps application codes to HTTP statuses and public messages. Diagnostic details stay on the server. The logger omits request and response bodies, generated content and arbitrary error properties. It filters credentials and recognizable input echoes, and may omit or shorten a provider message. Treat logs as sensitive because third-party messages are free-form.
+
 ## Assumptions and constraints
 
 - The mailbox, queue, and results live in server memory. Restarting the server discards uploads and analysis results and imports the seed file again.

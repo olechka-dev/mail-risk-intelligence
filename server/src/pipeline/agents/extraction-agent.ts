@@ -4,10 +4,7 @@ import { AgentError, type ExtractionInput, type PipelineAgents } from "../../con
 import { requestStructuredJson } from "../../llm/groq-structured.js";
 import { extractionPrompt, extractionResponseFormat } from "./extraction-prompt.js";
 
-function validateExtraction(output: unknown, headers: ExtractionInput["headers"]): Extraction {
-  const parsed = extractionSchema.safeParse(output);
-  if (!parsed.success) throw new AgentError("invalid_output", "Extraction does not match the required schema.");
-  const result = parsed.data;
+function applyHeaders(result: Extraction, headers: ExtractionInput["headers"]): Extraction {
   return {
     ...result,
     sender: headers?.sender ?? result.sender,
@@ -19,12 +16,16 @@ function validateExtraction(output: unknown, headers: ExtractionInput["headers"]
 
 export function createExtractionAgent(config: GroqConfig): PipelineAgents["extract"] {
   return async ({ headers, originalText, attachments }, signal) => {
-    const output = await requestStructuredJson(config, {
+    const { output, provider } = await requestStructuredJson(config, {
       systemPrompt: extractionPrompt,
       input: { headers, originalText, attachments },
       responseFormat: extractionResponseFormat,
       signal,
     });
-    return validateExtraction(output, headers);
+    const parsed = extractionSchema.safeParse(output);
+    if (!parsed.success) {
+      throw new AgentError("invalid_output", "Extraction does not match the required schema.", { provider, cause: parsed.error });
+    }
+    return applyHeaders(parsed.data, headers);
   };
 }

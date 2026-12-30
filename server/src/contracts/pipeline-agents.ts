@@ -10,13 +10,32 @@ export interface PipelineAgents {
 export type AgentErrorCode = "invalid_input" | "invalid_output" | "refused" | "truncated"
   | "configuration" | "provider_error" | "provider_unavailable" | "timeout";
 
+export interface ProviderDiagnostic {
+  name: string;
+  status?: number;
+  requestId?: string;
+  code?: string;
+  type?: string;
+  message?: string;
+}
+
+interface AgentErrorOptions extends ErrorOptions {
+  retryAfterMs?: number;
+  provider?: ProviderDiagnostic;
+}
+
 export class AgentError extends Error {
-  constructor(readonly code: AgentErrorCode, message: string, readonly retryAfterMs?: number) {
-    super(message);
+  readonly retryAfterMs?: number;
+  readonly provider?: ProviderDiagnostic;
+
+  constructor(readonly code: AgentErrorCode, message: string, options: AgentErrorOptions = {}) {
+    super(message, options);
     this.name = "AgentError";
+    this.retryAfterMs = options.retryAfterMs;
+    this.provider = options.provider;
   }
 
-  static unavailable(retryAfterMs?: number) {
-    return new AgentError("provider_unavailable", "The model provider is temporarily unavailable.", retryAfterMs);
+  static unavailable(retryAfterMs?: number, options?: AgentErrorOptions) {
+    return new AgentError("provider_unavailable", "The model provider is temporarily unavailable.", { ...options, retryAfterMs });
   }
 }
