@@ -1,12 +1,9 @@
-import { TransientAgentError } from "../contracts/pipeline-agents.js";
+import { AgentError } from "../contracts/pipeline-agents.js";
 
-type GroqErrorCode = "configuration" | "provider_error" | "refused" | "truncated" | "invalid_output";
-
-export class GroqResponseError extends Error {
-  constructor(readonly code: GroqErrorCode, message: string) {
-    super(message);
-    this.name = "GroqResponseError";
-  }
+export function getGroqConfig() {
+  const key = process.env.GROQ_API_KEY?.trim();
+  const model = process.env.GROQ_MODEL?.trim();
+  return key && model ? { key, model } : undefined;
 }
 
 export function strictResponseFormat(name: string, schema: Record<string, unknown>) {
@@ -24,7 +21,7 @@ function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw new GroqResponseError("invalid_output", "Groq returned malformed JSON.");
+    throw new AgentError("invalid_output", "Groq returned malformed JSON.");
   }
 }
 
@@ -39,23 +36,23 @@ function completionContent(body: unknown): string {
   const response = body as { choices?: { finish_reason?: unknown; message?: { refusal?: unknown; content?: unknown } }[] } | null;
   const choice = Array.isArray(response?.choices) ? response.choices[0] : undefined;
   if (choice?.message?.refusal || choice?.finish_reason === "content_filter") {
-    throw new GroqResponseError("refused", "Groq declined the completion request.");
+    throw new AgentError("refused", "Groq declined the completion request.");
   }
   if (choice?.finish_reason === "length") {
-    throw new GroqResponseError("truncated", "Groq truncated the response.");
+    throw new AgentError("truncated", "Groq truncated the response.");
   }
   const content = choice?.message?.content;
   if (choice?.finish_reason !== "stop" || typeof content !== "string" || !content.trim()) {
-    throw new GroqResponseError("invalid_output", "Groq returned no completed response.");
+    throw new AgentError("invalid_output", "Groq returned no completed response.");
   }
   return content;
 }
 
 export async function requestStructuredJson({ systemPrompt, input, responseFormat, signal }: StructuredRequest): Promise<unknown> {
   signal.throwIfAborted();
-  const key = process.env.GROQ_API_KEY?.trim();
-  const model = process.env.GROQ_MODEL?.trim();
-  if (!key || !model) throw new GroqResponseError("configuration", "Set GROQ_API_KEY and GROQ_MODEL for structured completions.");
+  const config = getGroqConfig();
+  if (!config) throw new AgentError("configuration", "Set GROQ_API_KEY and GROQ_MODEL for structured completions.");
+  const { key, model } = config;
 
   const payload = JSON.stringify({
     model, temperature: 0, response_format: responseFormat,
@@ -75,23 +72,23 @@ export async function requestStructuredJson({ systemPrompt, input, responseForma
     body = await response.text();
   } catch {
     signal.throwIfAborted();
-    throw new TransientAgentError();
+    throw AgentError.unavailable();
   }
   signal.throwIfAborted();
   if (response.status === 429 || response.status >= 500) {
-    throw new TransientAgentError(retryAfterMs(response.headers.get("retry-after")));
+    throw AgentError.unavailable(retryAfterMs(response.headers.get("retry-after")));
   }
   if (!response.ok) {
     if ([401, 403, 404].includes(response.status)) {
-      throw new GroqResponseError("configuration", "Check the Groq credential and configured model.");
+      throw new AgentError("configuration", "Check the Groq credential and configured model.");
     }
     if ([400, 422].includes(response.status) && /json_validate_failed|failed_generation/i.test(body)) {
-      throw new GroqResponseError("invalid_output", "Groq could not produce a schema-valid completion.");
+      throw new AgentError("invalid_output", "Groq could not produce a schema-valid completion.");
     }
     if ([400, 422].includes(response.status) && /response[_ ]format|json[_ ]schema|structured output|model_not_found/i.test(body)) {
-      throw new GroqResponseError("configuration", "Check that the configured Groq model accepts the strict response schema.");
+      throw new AgentError("configuration", "Check that the configured Groq model accepts the strict response schema.");
     }
-    throw new GroqResponseError("provider_error", `Groq rejected the completion request (HTTP ${response.status}).`);
+    throw new AgentError("provider_error", `Groq rejected the completion request (HTTP ${response.status}).`);
   }
   return parseJson(completionContent(parseJson(body)));
 }

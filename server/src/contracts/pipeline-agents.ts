@@ -8,9 +8,16 @@ export interface PipelineAgents {
   assess(extraction: Extraction, signal: AbortSignal): Promise<unknown>;
 }
 
-/** Agent adapters use this for transient network errors, rate limits, and provider 5xx responses. */
-export class TransientAgentError extends Error {
-  constructor(readonly retryAfterMs = 1000) {
-    super("The model provider is temporarily unavailable.");
+export type AgentErrorCode = "invalid_input" | "invalid_output" | "refused" | "truncated"
+  | "configuration" | "provider_error" | "provider_unavailable" | "timeout";
+
+export class AgentError extends Error {
+  constructor(readonly code: AgentErrorCode, message: string, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = "AgentError";
+  }
+
+  static unavailable(retryAfterMs?: number) {
+    return new AgentError("provider_unavailable", "The model provider is temporarily unavailable.", retryAfterMs);
   }
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractionSchema, type Extraction } from "@mail-risk-intelligence/shared";
-import { TransientAgentError, type ExtractionInput } from "../src/contracts/pipeline-agents.js";
+import { AgentError, type ExtractionInput } from "../src/contracts/pipeline-agents.js";
 import { extract } from "../src/pipeline/agents/extraction-agent.js";
 import { extractionPrompt, extractionResponseFormat } from "../src/pipeline/agents/extraction-prompt.js";
 
@@ -98,6 +98,7 @@ describe("standalone extraction agent", () => {
   ] as const)("classifies HTTP %i without exposing provider payloads", async (status, detail, code) => {
     fetchMock.mockResolvedValue(Response.json({ error: { message: detail + " PRIVATE" } }, { status }));
     const error = await extract(input, signal()).catch(e => e);
+    expect(error).toBeInstanceOf(AgentError);
     expect(error.code).toBe(code);
     expect(error.message).not.toContain("PRIVATE");
   });
@@ -105,9 +106,9 @@ describe("standalone extraction agent", () => {
   it("recognizes transient responses, honors Retry-After, and makes only one call per invocation", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "2" } }))
       .mockResolvedValueOnce(new Response(null, { status: 503 })).mockRejectedValueOnce(new TypeError("network"));
-    await expect(extract(input, signal())).rejects.toMatchObject({ retryAfterMs: 2000 });
-    await expect(extract(input, signal())).rejects.toBeInstanceOf(TransientAgentError);
-    await expect(extract(input, signal())).rejects.toBeInstanceOf(TransientAgentError);
+    await expect(extract(input, signal())).rejects.toMatchObject({ code: "provider_unavailable", retryAfterMs: 2000 });
+    await expect(extract(input, signal())).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(extract(input, signal())).rejects.toMatchObject({ code: "provider_unavailable" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 

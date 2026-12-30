@@ -4,6 +4,7 @@ import { GraphService } from "./graph/graph-service.js";
 import { createGraphController } from "./routes/graph-controller.js";
 import { IngestionService } from "./ingestion/ingestion-service.js";
 import { SeedInitializer } from "./ingestion/seed-initializer.js";
+import { getGroqConfig } from "./llm/groq-structured.js";
 import { extract } from "./pipeline/agents/extraction-agent.js";
 import { assess } from "./pipeline/agents/risk-agent.js";
 import { startPipeline } from "./pipeline/start-pipeline.js";
@@ -22,7 +23,8 @@ app.use("/api/graph", createGraphController(new GraphService(repository)));
 const initializer = new SeedInitializer(ingestionService);
 const summary = await initializer.initialize();
 console.info("Seed ingestion summary:", summary);
-const pipeline = startPipeline(repository, { extract, assess });
+const pipeline = startPipeline(repository, getGroqConfig() ? { extract, assess } : undefined);
+if (!pipeline) console.info("Pipeline idle: configure GROQ_API_KEY and GROQ_MODEL. Emails remain queued.");
 
 const port = Number(process.env.PORT ?? 3000);
 const server = app.listen(port, () => {

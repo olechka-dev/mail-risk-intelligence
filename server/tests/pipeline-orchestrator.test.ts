@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
-import { TransientAgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
+import { AgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
 import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
 import { startPipeline } from "../src/pipeline/start-pipeline.js";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
@@ -150,10 +150,37 @@ describe("PipelineOrchestrator", () => {
     } });
   });
 
+  it("uses the shared error code for a provider refusal without retrying or exposing details", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    agents.assess.mockRejectedValue(new AgentError("refused", "Private adapter details"));
+    await worker.processNext();
+    expect(agents.assess).toHaveBeenCalledTimes(1);
+    expect((await repo.getById("id"))?.processing).toEqual({
+      status: "failed", stage: "assessing", reason: "Risk assessment was declined by the provider.",
+    });
+    expect(console.error).toHaveBeenCalledWith("Email processing failed.", {
+      id: "id", stage: "assessing", category: "refused",
+    });
+  });
+
+  it("uses the pipeline's default retry delay when an agent supplies none", async () => {
+    const { worker, repo, enqueue, agents } = setup();
+    enqueue("id");
+    agents.extract.mockRejectedValueOnce(AgentError.unavailable());
+    const pending = worker.processNext();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(agents.extract).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(agents.extract).toHaveBeenCalledTimes(2);
+    expect((await repo.getById("id"))?.processing.status).toBe("complete");
+  });
+
   it("honors a transient retry delay and shares one deadline between attempts", async () => {
     const { worker, repo, enqueue, agents } = setup();
     enqueue("id");
-    agents.extract.mockRejectedValueOnce(new TransientAgentError(2000)).mockImplementationOnce(() => new Promise(() => {}));
+    agents.extract.mockRejectedValueOnce(AgentError.unavailable(2000)).mockImplementationOnce(() => new Promise(() => {}));
     const pending = worker.processNext();
     await vi.advanceTimersByTimeAsync(1999);
     expect(agents.extract).toHaveBeenCalledTimes(1);
@@ -167,7 +194,7 @@ describe("PipelineOrchestrator", () => {
   it("skips a retry when the event loop resumes after the stage deadline", async () => {
     const { worker, repo, enqueue, agents } = setup();
     enqueue("id");
-    agents.extract.mockRejectedValueOnce(new TransientAgentError(100));
+    agents.extract.mockRejectedValueOnce(AgentError.unavailable(100));
     const pending = worker.processNext();
     await vi.advanceTimersByTimeAsync(1);
 
@@ -186,7 +213,7 @@ describe("PipelineOrchestrator", () => {
     const { worker, repo, enqueue, agents } = setup();
     enqueue("a");
     enqueue("b");
-    agents.assess.mockRejectedValueOnce(new TransientAgentError(30_000)).mockRejectedValue(new TransientAgentError(10));
+    agents.assess.mockRejectedValueOnce(AgentError.unavailable(30_000)).mockRejectedValue(AgentError.unavailable(10));
     await worker.processNext();
     expect(agents.assess).toHaveBeenCalledTimes(1);
     const next = worker.processNext();
@@ -206,14 +233,11 @@ describe("PipelineOrchestrator", () => {
     await worker.stop();
   });
 
-  it("starts polling only when configuration and adapters are available", async () => {
+  it("leaves mail queued without agents and runs injected agents without Groq credentials", async () => {
     const { repo, agents, enqueue } = setup();
-    vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubEnv("GROQ_API_KEY", "");
-    vi.stubEnv("GROQ_MODEL", "test");
+    vi.stubEnv("GROQ_MODEL", "");
     enqueue("id");
-    expect(startPipeline(repo, agents)).toBeUndefined();
-    vi.stubEnv("GROQ_API_KEY", "test");
     expect(startPipeline(repo)).toBeUndefined();
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect((await repo.getById("id"))?.processing.status).toBe("queued");

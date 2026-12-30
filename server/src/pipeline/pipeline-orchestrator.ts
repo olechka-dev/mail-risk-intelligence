@@ -1,36 +1,30 @@
 import { extractionSchema, riskAnalysisSchema } from "@mail-risk-intelligence/shared";
-import { TransientAgentError, type PipelineAgents, type ProcessingStage } from "../contracts/pipeline-agents.js";
+import { AgentError, type AgentErrorCode, type PipelineAgents, type ProcessingStage } from "../contracts/pipeline-agents.js";
 import type { EmailRepository } from "../storage/email-repository.js";
-import { GroqResponseError } from "../llm/groq-structured.js";
-import { ExtractionAgentError } from "./agents/extraction-agent.js";
-import { RiskAgentError } from "./agents/risk-agent.js";
-import { AgentTimeoutError, runAgent } from "./run-agent.js";
+import { runAgent } from "./run-agent.js";
 
 export const pollingIntervalMs = 10_000;
 
 type PipelineRepository = Pick<EmailRepository, "claimNextQueued" | "saveExtraction" | "saveAnalysis" | "failStage">;
 
-function describeFailure(stage: ProcessingStage, error: unknown) {
-  const name = stage === "extracting" ? "Extraction" : "Risk assessment";
-  if (error instanceof AgentTimeoutError) return { category: "timeout", reason: `${name} timed out.` };
+const failureReasons: Record<AgentErrorCode | "stage_error", string> = {
+  invalid_input: "received invalid input",
+  invalid_output: "returned invalid output",
+  refused: "was declined by the provider",
+  truncated: "was truncated",
+  configuration: "failed because of the provider configuration",
+  provider_error: "was rejected by the provider",
+  provider_unavailable: "failed because the provider was unavailable",
+  timeout: "timed out",
+  stage_error: "could not be completed",
+};
+
+function failureCategory(error: unknown) {
+  if (error instanceof AgentError) return error.code;
   if (error instanceof SyntaxError || (error instanceof Error && error.name === "ZodError")) {
-    return { category: "invalid_output", reason: `${name} returned invalid output.` };
+    return "invalid_output";
   }
-  if (error instanceof TransientAgentError) {
-    return { category: "provider_unavailable", reason: `${name} failed because the provider was unavailable.` };
-  }
-  if (error instanceof ExtractionAgentError || error instanceof RiskAgentError || error instanceof GroqResponseError) {
-    const reasons = {
-      invalid_input: "received invalid input",
-      invalid_output: "returned invalid output",
-      refused: "was declined by the provider",
-      truncated: "was truncated",
-      configuration: "failed because of the provider configuration",
-      provider_error: "was rejected by the provider",
-    };
-    return { category: error.code, reason: `${name} ${reasons[error.code]}.` };
-  }
-  return { category: "stage_error", reason: `${name} could not be completed.` };
+  return "stage_error";
 }
 
 export class PipelineOrchestrator {
@@ -73,9 +67,10 @@ export class PipelineOrchestrator {
       const rawAnalysis = await runAgent(signal => this.agents.assess(extraction, signal));
       this.repository.saveAnalysis(id, riskAnalysisSchema.parse(rawAnalysis));
     } catch (error) {
-      const { category, reason } = describeFailure(stage, error);
+      const category = failureCategory(error);
+      const name = stage === "extracting" ? "Extraction" : "Risk assessment";
       console.error("Email processing failed.", { id, stage, category });
-      this.repository.failStage(id, stage, reason);
+      this.repository.failStage(id, stage, `${name} ${failureReasons[category]}.`);
     }
   }
 }
