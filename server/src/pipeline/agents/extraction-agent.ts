@@ -1,5 +1,6 @@
 import { extractionSchema, type Extraction } from "@mail-risk-intelligence/shared";
-import { AgentError, type ExtractionInput } from "../../contracts/pipeline-agents.js";
+import type { GroqConfig } from "../../config.js";
+import { AgentError, type ExtractionInput, type PipelineAgents } from "../../contracts/pipeline-agents.js";
 import { requestStructuredJson } from "../../llm/groq-structured.js";
 import { extractionPrompt, extractionResponseFormat } from "./extraction-prompt.js";
 
@@ -16,13 +17,14 @@ function validateExtraction(output: unknown, headers: ExtractionInput["headers"]
   };
 }
 
-export async function extract(input: ExtractionInput, signal: AbortSignal): Promise<Extraction> {
-  const { headers, originalText, attachments } = input;
-  const output = await requestStructuredJson({
-    systemPrompt: extractionPrompt,
-    input: { headers, originalText, attachments },
-    responseFormat: extractionResponseFormat,
-    signal,
-  });
-  return validateExtraction(output, headers);
+export function createExtractionAgent(config: GroqConfig): PipelineAgents["extract"] {
+  return async ({ headers, originalText, attachments }, signal) => {
+    const output = await requestStructuredJson(config, {
+      systemPrompt: extractionPrompt,
+      input: { headers, originalText, attachments },
+      responseFormat: extractionResponseFormat,
+      signal,
+    });
+    return validateExtraction(output, headers);
+  };
 }

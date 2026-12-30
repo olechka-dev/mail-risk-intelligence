@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
-import { assess } from "../src/pipeline/agents/risk-agent.js";
+import { createRiskAgent } from "../src/pipeline/agents/risk-agent.js";
 import { riskPrompt } from "../src/pipeline/agents/risk-prompt.js";
 
+const assess = createRiskAgent({ key: "test-key", model: "test-model" });
 const routine: Extraction = {
   sender: null, recipients: null, sentAt: null, subject: "Schedule",
   summary: "The meeting starts at noon.", facts: [],
@@ -32,11 +33,9 @@ function reply(content: RiskAnalysis) {
   }] }));
 }
 beforeEach(() => {
-  vi.stubEnv("GROQ_API_KEY", "test-key");
-  vi.stubEnv("GROQ_MODEL", "test-model");
   vi.stubGlobal("fetch", fetchMock.mockReset());
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it("assesses a routine extraction with an empty graph", async () => {
   const signal = new AbortController().signal;

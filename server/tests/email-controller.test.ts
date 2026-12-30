@@ -1,26 +1,19 @@
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import express from "express";
 import { apiErrorSchema, emailAcceptedSchema, emailPageSchema, emailRecordSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { IngestionService } from "../src/ingestion/ingestion-service.js";
-import { SeedInitializer } from "../src/ingestion/seed-initializer.js";
-import { createEmailController } from "../src/routes/email-controller.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import { bootstrap } from "../src/bootstrap.js";
 
 async function startApi() {
-  const repository = new EmailRepository();
-  const ingestion = new IngestionService(repository);
-  const app = express();
-  app.use("/api/emails", createEmailController(repository, ingestion));
+  const { app, repository, initializer } = bootstrap({ port: 0 });
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   onTestFinished(() => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
   }));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, url: origin + "/api/emails", ingestion, repository };
+  return { origin, url: origin + "/api/emails", initializer, repository };
 }
 
 function upload(content: BlobPart, filename: string) {
@@ -31,8 +24,8 @@ function upload(content: BlobPart, filename: string) {
 
 describe("email HTTP routes", () => {
   it("lists seeded emails and makes paste and TXT submissions immediately available by ID", async () => {
-    const { url, origin, ingestion } = await startApi();
-    const summary = await new SeedInitializer(ingestion).initialize("data/mock_mailbox_data.json");
+    const { url, origin, initializer } = await startApi();
+    const summary = await initializer.initialize("data/mock_mailbox_data.json");
     const response = await fetch(url);
     expect(response.status).toBe(200);
     const seeded = emailPageSchema.parse(await response.json());

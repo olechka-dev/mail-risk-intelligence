@@ -1,39 +1,42 @@
-import express from "express";
-import cors from "cors";
-import { GraphService } from "./graph/graph-service.js";
-import { createGraphController } from "./routes/graph-controller.js";
-import { IngestionService } from "./ingestion/ingestion-service.js";
-import { SeedInitializer } from "./ingestion/seed-initializer.js";
-import { getGroqConfig } from "./llm/groq-structured.js";
-import { extract } from "./pipeline/agents/extraction-agent.js";
-import { assess } from "./pipeline/agents/risk-agent.js";
-import { startPipeline } from "./pipeline/start-pipeline.js";
-import { createEmailController } from "./routes/email-controller.js";
-import { EmailRepository } from "./storage/email-repository.js";
+import { once } from "node:events";
+import { relative } from "node:path";
+import { bootstrap } from "./bootstrap.js";
+import { loadConfig, type ServerConfig } from "./config.js";
 
+export async function startServer(config: ServerConfig) {
+  const { app, initializer, pipeline } = bootstrap(config);
+  const summary = await initializer.initialize(config.seedMailboxPath);
+  console.info("Seed ingestion summary:", summary);
 
-export const app = express();
-app.use(cors());
+  const server = app.listen(config.port);
+  await once(server, "listening");
+  if (pipeline) pipeline.start();
+  else console.info("Pipeline idle: configure GROQ_API_KEY and GROQ_MODEL. Emails remain queued.");
 
-const repository = new EmailRepository();
-app.locals.emailRepository = repository;
-const ingestionService = new IngestionService(repository);
-app.use("/api/emails", createEmailController(repository, ingestionService));
-app.use("/api/graph", createGraphController(new GraphService(repository)));
-const initializer = new SeedInitializer(ingestionService);
-const summary = await initializer.initialize();
-console.info("Seed ingestion summary:", summary);
-const pipeline = startPipeline(repository, getGroqConfig() ? { extract, assess } : undefined);
-if (!pipeline) console.info("Pipeline idle: configure GROQ_API_KEY and GROQ_MODEL. Emails remain queued.");
-
-const port = Number(process.env.PORT ?? 3000);
-const server = app.listen(port, () => {
-  console.log(`API listening on port ${port}`);
-});
-
-function shutdown() {
-  void pipeline?.stop();
-  server.close();
+  async function stop() {
+    const closed = once(server, "close");
+    server.close();
+    await Promise.all([closed, pipeline?.stop()]);
+  }
+  return { server, stop };
 }
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
+
+if (process.argv[1] && relative(process.argv[1], import.meta.filename) === "") {
+  const { server, stop } = await startServer(loadConfig());
+  const address = server.address();
+  if (address && typeof address !== "string") console.info(`API listening on port ${address.port}`);
+
+  let stopping = false;
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    try {
+      await stop();
+    } catch (error) {
+      console.error("Server shutdown failed.", error);
+      process.exitCode = 1;
+    }
+  }
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}

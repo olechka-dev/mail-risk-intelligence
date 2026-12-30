@@ -1,8 +1,12 @@
 import { expect, it } from "vitest";
-import { extract } from "../src/pipeline/agents/extraction-agent.js";
+import { loadConfig } from "../src/config.js";
+import { createExtractionAgent } from "../src/pipeline/agents/extraction-agent.js";
 
 // Opt-in only. Sends this synthetic fixture to Groq using the server environment.
 it.skipIf(process.env.RUN_GROQ_EXTRACTION_CHECK !== "1")("extracts grounded facts from a synthetic email via Groq", async () => {
+  const { groq } = loadConfig();
+  if (!groq) throw new Error("Set GROQ_API_KEY and GROQ_MODEL for the live extraction check.");
+  const extract = createExtractionAgent(groq);
   const input = {
     originalText: "Please review invoice INV-0042. The attached invoice states the total.",
     headers: { sender: "Sam <sam@example.test>", subject: "Invoice review" },

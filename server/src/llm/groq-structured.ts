@@ -1,11 +1,6 @@
 import type { ZodType } from "zod";
+import type { GroqConfig } from "../config.js";
 import { AgentError } from "../contracts/pipeline-agents.js";
-
-export function getGroqConfig() {
-  const key = process.env.GROQ_API_KEY?.trim();
-  const model = process.env.GROQ_MODEL?.trim();
-  return key && model ? { key, model } : undefined;
-}
 
 export function strictResponseFormat(name: string, validator: ZodType) {
   const { $schema, ...schema } = validator.toJSONSchema({
@@ -67,11 +62,11 @@ function completionContent(body: unknown): string {
   return content;
 }
 
-export async function requestStructuredJson({ systemPrompt, input, responseFormat, signal }: StructuredRequest): Promise<unknown> {
+export async function requestStructuredJson(
+  { key, model }: GroqConfig,
+  { systemPrompt, input, responseFormat, signal }: StructuredRequest,
+): Promise<unknown> {
   signal.throwIfAborted();
-  const config = getGroqConfig();
-  if (!config) throw new AgentError("configuration", "Set GROQ_API_KEY and GROQ_MODEL for structured completions.");
-  const { key, model } = config;
 
   const payload = JSON.stringify({
     model, temperature: 0, response_format: responseFormat,

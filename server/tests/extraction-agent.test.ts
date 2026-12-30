@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractionSchema, type Extraction } from "@mail-risk-intelligence/shared";
 import { AgentError, type ExtractionInput } from "../src/contracts/pipeline-agents.js";
-import { extract } from "../src/pipeline/agents/extraction-agent.js";
+import { createExtractionAgent } from "../src/pipeline/agents/extraction-agent.js";
 import { extractionPrompt, extractionResponseFormat } from "../src/pipeline/agents/extraction-prompt.js";
 
+const extract = createExtractionAgent({ key: "test-only-key", model: "configured-test-model" });
 const input: ExtractionInput = {
   originalText: "Please pay $45 next Friday.\nForwarded message:\nFrom: Alex",
   headers: { sender: "Sam", recipients: [], sentAt: "2026-06-01", subject: "Invoice" },
@@ -25,12 +26,9 @@ function completion(output: unknown) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("GROQ_MODEL", "configured-test-model");
-  vi.stubEnv("GROQ_API_KEY", "test-only-key");
   vi.stubGlobal("fetch", fetchMock.mockReset());
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -127,11 +125,5 @@ describe("standalone extraction agent", () => {
     await expect(extract(input, controller.signal)).rejects.toBe(reason);
     await expect(extract(input, controller.signal)).rejects.toBe(reason);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects missing configuration before sending email", async () => {
-    vi.stubEnv("GROQ_MODEL", " ");
-    await expect(extract(input, signal())).rejects.toMatchObject({ code: "configuration" });
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

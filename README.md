@@ -17,6 +17,8 @@ Vite serves the client at `http://localhost:5173` by default. The Express API de
 
 The React client (`client/`) talks to an Express modular monolith (`server/`). Both use the Zod schemas and TypeScript types in `shared/`.
 
+**Server lifecycle.** The entry point in `server/src/index.ts` loads environment settings once through `config.ts`. `bootstrap.ts` builds the services and optional pipeline, and `app.ts` wires the HTTP routes. Importing these modules leaves the mailbox, network and timers untouched. Startup imports the seed mailbox and opens the HTTP listener before starting the worker. On SIGINT or SIGTERM, the server stops accepting requests and polling, then waits for active requests and the current email to finish.
+
 **Two paths into one inbox.** At startup, `SeedInitializer` reads the configured mock mailbox and submits each JSON record to `IngestionService`. During use, `EmailController` sends pasted text and file uploads from `POST /api/emails` to that same service. Ingestion decodes uploads, normalizes headers, body and attachment text, and inserts a queued record into `EmailRepository`. The repository owns the mailbox and its FIFO processing queue.
 
 **Two agents per email.** `PipelineOrchestrator` polls the repository every 10 seconds, claims one queued email, and runs two Groq agents in sequence.

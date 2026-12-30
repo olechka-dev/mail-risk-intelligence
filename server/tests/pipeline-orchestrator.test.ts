@@ -3,7 +3,6 @@ import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
 import { AgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
 import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
 import { runAgent } from "../src/pipeline/run-agent.js";
-import { startPipeline } from "../src/pipeline/start-pipeline.js";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { EmailRepository } from "../src/storage/email-repository.js";
 
@@ -42,7 +41,6 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 it("passes agent results through without interpreting strings as JSON", async () => {
@@ -236,17 +234,14 @@ describe("PipelineOrchestrator", () => {
     await worker.stop();
   });
 
-  it("leaves mail queued without agents and runs injected agents without Groq credentials", async () => {
-    const { repo, agents, enqueue } = setup();
-    vi.stubEnv("GROQ_API_KEY", "");
-    vi.stubEnv("GROQ_MODEL", "");
+  it("leaves mail queued until the worker starts", async () => {
+    const { repo, worker, enqueue } = setup();
     enqueue("id");
-    expect(startPipeline(repo)).toBeUndefined();
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect((await repo.getById("id"))?.processing.status).toBe("queued");
-    const worker = startPipeline(repo, agents);
+    worker.start();
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect((await repo.getById("id"))?.processing.status).toBe("complete");
-    await worker!.stop();
+    await worker.stop();
   });
 });

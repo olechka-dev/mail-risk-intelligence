@@ -11,7 +11,7 @@ export interface SeedImportSummary {
 export class SeedInitializer {
   constructor(private readonly ingestion: Pick<IngestionService, "ingest">) {}
 
-  async initialize(filePath = process.env.SEED_MAILBOX_PATH): Promise<SeedImportSummary> {
+  async initialize(filePath?: string): Promise<SeedImportSummary> {
     const summary = { created: 0, existing: 0, rejected: 0 };
     if (!filePath?.trim()) {
       console.error("Seed import skipped: SEED_MAILBOX_PATH is missing or blank.");

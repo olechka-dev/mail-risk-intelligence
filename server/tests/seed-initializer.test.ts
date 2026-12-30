@@ -26,7 +26,6 @@ async function mailboxFile(content: string) {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 describe("SeedInitializer", () => {
@@ -52,9 +51,9 @@ describe("SeedInitializer", () => {
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
     const repository = new EmailRepository();
     const initializer = new SeedInitializer(new IngestionService(repository));
-    vi.stubEnv("SEED_MAILBOX_PATH", "data/mock_mailbox_data.json");
-    expect(await initializer.initialize()).toEqual({ created: 10, existing: 0, rejected: 0 });
-    expect(await initializer.initialize()).toEqual({ created: 0, existing: 10, rejected: 0 });
+    const path = "data/mock_mailbox_data.json";
+    expect(await initializer.initialize(path)).toEqual({ created: 10, existing: 0, rejected: 0 });
+    expect(await initializer.initialize(path)).toEqual({ created: 0, existing: 10, rejected: 0 });
     const page = await repository.listEmails(0, 10);
     expect(page.total).toBe(10);
     for (const email of page.items.reverse()) {
@@ -69,7 +68,6 @@ describe("SeedInitializer", () => {
 
   it("reports missing configuration and unreadable files", async () => {
     const { initializer, ingest, log } = setup();
-    vi.stubEnv("SEED_MAILBOX_PATH", undefined);
     expect(await initializer.initialize()).toEqual(emptySummary);
     expect(await initializer.initialize("   ")).toEqual(emptySummary);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("SEED_MAILBOX_PATH"));
