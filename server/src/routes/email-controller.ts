@@ -41,7 +41,8 @@ async function readSubmission(request: Request): Promise<IngestionInput> {
 function classifyError(error: unknown): RequestError {
   if (error instanceof RequestError) return error;
   if (error instanceof IngestionInputError) {
-    return new RequestError(error.code === "unsupported_format" ? 415 : 400, error.code, error.message);
+    const status = { invalid_input: 400, unsupported_format: 415, too_large: 413 };
+    return new RequestError(status[error.code], error.code, error.message);
   }
   // Express body parsers and route decoding attach an HTTP status to client errors.
   if (error instanceof Error && "status" in error) {

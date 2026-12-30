@@ -11,7 +11,7 @@ const email: EmailRecord = {
   source: "paste",
   receivedAt: "2026-06-02T08:14:00Z",
   originalText: "Please see the invoice.",
-  attachments: [{ filename: "invoice.pdf", extractedText: "Use account 00123." }],
+  attachments: [{ filename: "invoice.pdf", status: "extracted", extractedText: "Use account 00123." }],
   processing: { status: "queued" },
 };
 
@@ -54,6 +54,7 @@ describe("shared mail contracts", () => {
     expect(emailRecordSchema.safeParse(seed).success).toBe(true);
     expect(emailRecordSchema.safeParse({ ...seed, seedId: undefined }).success).toBe(false);
     expect(emailRecordSchema.safeParse({ ...seed, attachments: [] }).success).toBe(false);
+    expect(emailRecordSchema.safeParse({ ...seed, bodyStart: 1 }).success).toBe(false);
   });
 
   it("requires each extracted fact to identify its evidence", () => {
@@ -69,7 +70,7 @@ describe("shared mail contracts", () => {
     const record = {
       ...email, processing: { status: "assessing" },
       originalText: "Please   SEE\tthe\r\ninvoice.",
-      attachments: [{ filename: "invoice.pdf", extractedText: "Use\naccount   00123." }],
+      attachments: [{ filename: "invoice.pdf", status: "extracted", extractedText: "Use\naccount   00123." }],
       extraction: { ...extraction, facts: [
         { kind: "statement", value: "SEE  THE invoice", source: { kind: "body", text: "please see the invoice" } },
         { kind: "account", value: "00123", source: { kind: "attachment", filename: "invoice.pdf", text: "ACCOUNT 00123" } },
@@ -79,11 +80,11 @@ describe("shared mail contracts", () => {
   });
 
   it.each([
-    ["unreadable", [{ filename: "invoice.pdf" }]],
-    ["blank", [{ filename: "invoice.pdf", extractedText: " \n " }]],
+    ["unreadable", [{ filename: "invoice.pdf", status: "unreadable" }]],
+    ["blank", [{ filename: "invoice.pdf", status: "extracted", extractedText: " \n " }]],
     ["ambiguous", [...email.attachments, ...email.attachments]],
-    ["wrong", [{ filename: "invoice.pdf", extractedText: "Another invoice" },
-      { filename: "other.pdf", extractedText: "Use account 00123." }]],
+    ["wrong", [{ filename: "invoice.pdf", status: "extracted", extractedText: "Another invoice" },
+      { filename: "other.pdf", status: "extracted", extractedText: "Use account 00123." }]],
   ] as const)("rejects attachment evidence when the cited file is %s", (_, attachments) => {
     expect(emailRecordSchema.safeParse({
       ...email, attachments, extraction, processing: { status: "assessing" },

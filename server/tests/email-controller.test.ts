@@ -65,7 +65,7 @@ describe("email HTTP routes", () => {
     expect(await empty.json()).toEqual({ items: [], total });
   });
 
-  it("queues decoded PDF and MIME uploads with the same header and body extraction as TXT", async () => {
+  it("separates PDF export headers and preserves MIME content and attachment outcomes", async () => {
     const { url, repository } = await startApi();
     const pdf = readFileSync(new URL("./fixtures/payment-receipt.pdf", import.meta.url));
     const eml = [
@@ -77,30 +77,46 @@ describe("email HTTP routes", () => {
       "--receipt", "Content-Type: application/pdf", 'Content-Disposition: attachment; filename="receipt.pdf"',
       "Content-Transfer-Encoding: base64", "", pdf.toString("base64"),
       "--receipt", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="notes.txt"',
-      "", "Paid in full.", "--receipt--", "",
+      "", "Paid in full.",
+      "--receipt", "Content-Type: image/png", 'Content-Disposition: attachment; filename="logo.png"',
+      "", "Image data",
+      "--receipt", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="bad.txt"',
+      "Content-Transfer-Encoding: base64", "", "/w==", "--receipt--", "",
     ].join("\r\n");
     const cases = [
       { filename: "receipt.PDF", data: new Uint8Array(pdf), source: "pdf", subject: "Payment receipt",
-        originalText: "First page.\nSecond page." },
+        body: "First page.\nSecond page." },
       { filename: "message.EML", data: eml, source: "eml", subject: "Résumé",
-        originalText: "Café receipt.\nSecond line." },
+        body: "Body: Café receipt.\nSecond line." },
     ];
-    for (const { filename, data, source, subject, originalText } of cases) {
+    for (const { filename, data, source, subject, body } of cases) {
       const response = await fetch(url, { method: "POST", body: upload(data, filename) });
       expect(response.status).toBe(202);
       const { id } = emailAcceptedSchema.parse(await response.json());
       const record = emailRecordSchema.parse(await (await fetch(url + "/" + id)).json());
-      expect(record).toMatchObject({ id, source, originalText, processing: { status: "queued" },
+      expect(record).toMatchObject({ id, source, processing: { status: "queued" },
         headers: { subject, sender: "finance@example.org", sentAt: "2026-07-15" } });
+      expect(record.originalText.slice(record.bodyStart)).toBe(body);
+      if (source === "pdf") expect(record.originalText).toContain("Subject: Payment receipt");
       expect((await repository.claimNextQueued())?.id).toBe(id);
       if (source === "eml") {
         expect(record.headers?.recipients).toEqual(["review@example.org"]);
         expect(record.attachments).toEqual([
-          { filename: "receipt.pdf", extractedText: expect.stringContaining("First page.\nSecond page.") },
-          { filename: "notes.txt", extractedText: "Paid in full." },
+          { filename: "receipt.pdf", status: "extracted", extractedText: expect.stringContaining("First page.\nSecond page.") },
+          { filename: "notes.txt", status: "extracted", extractedText: "Paid in full." },
+          { filename: "logo.png", status: "unsupported" },
+          { filename: "bad.txt", status: "unreadable" },
         ]);
       }
     }
+  });
+
+  it("returns 413 for excessive decoded text even below the HTTP size limit", async () => {
+    const { url } = await startApi();
+    const response = await fetch(url, { method: "POST", body: upload("x".repeat(100_001), "mail.txt") });
+    expect(response.status).toBe(413);
+    expect(apiErrorSchema.parse(await response.json()).error.code).toBe("too_large");
+    expect(await (await fetch(url)).json()).toEqual({ items: [], total: 0 });
   });
 
   it("validates pagination and reports a missing email", async () => {

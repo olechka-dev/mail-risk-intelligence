@@ -1,12 +1,14 @@
 import { extname } from "node:path";
 import { simpleParser } from "mailparser";
-import type { Attachment } from "@mail-risk-intelligence/shared";
+import { AttachmentIssue, type Attachment } from "@mail-risk-intelligence/shared";
 import { IngestionInputError } from "./ingestion-input-error.js";
+import { findBodyField } from "./text-headers.js";
 
 interface DecodedUpload {
   source: "txt" | "eml" | "pdf";
   text: string;
   headerText?: string;
+  bodyStart?: number;
   attachments: Attachment[];
 }
 
@@ -35,14 +37,13 @@ async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
   let message = Buffer.from(bytes);
   // Some exported messages use the TXT-style Body: field in place of the MIME blank line.
   // Latin-1 keeps byte offsets intact while locating the boundary, without decoding the payload.
-  const headerBlock = message.toString("latin1").split(/\r?\n\r?\n/, 1)[0];
-  const bodyIndex = headerBlock.search(/^body:/im);
-  if (bodyIndex >= 0) {
-    message = Buffer.concat([message.subarray(0, bodyIndex), Buffer.from("\r\n"), message.subarray(bodyIndex)]);
+  const marker = findBodyField(message.toString("latin1"));
+  if (marker) {
+    message = Buffer.concat([message.subarray(0, marker.index), Buffer.from("\r\n"), message.subarray(marker.index)]);
   }
   const mail = await simpleParser(message, { skipTextToHtml: true, keepCidLinks: true })
     .catch(() => { throw new IngestionInputError("invalid_input", "Could not read the EML message."); });
-  if (bodyIndex < 0 && !mail.headerLines.some(field => field.key)) {
+  if (!marker && !mail.headerLines.some(field => field.key)) {
     throw new IngestionInputError("invalid_input", "The EML file has no message headers.");
   }
 
@@ -59,17 +60,27 @@ async function readEml(bytes: Uint8Array): Promise<DecodedUpload> {
   for (const file of mail.attachments) {
     const filename = file.filename || `Attachment ${attachments.length + 1}`;
     const extension = extname(filename).toLowerCase();
-    let extractedText: string | undefined;
     try {
+      let extractedText: string;
       if (extension === ".pdf" || file.contentType === "application/pdf") extractedText = await readPdf(file.content);
       else if (extension === ".txt" || file.contentType === "text/plain") extractedText = readUtf8(file.content);
+      else {
+        attachments.push({ filename, status: AttachmentIssue.Unsupported });
+        continue;
+      }
+      attachments.push(extractedText.trim() && !extractedText.includes("\0")
+        ? { filename, status: "extracted", extractedText }
+        : { filename, status: AttachmentIssue.Unreadable });
     } catch (error) {
-      // Keep an unreadable attachment's name so the rest of the email can still be ingested.
       if (!(error instanceof IngestionInputError)) throw error;
+      attachments.push({ filename, status: AttachmentIssue.Unreadable });
     }
-    attachments.push({ filename, extractedText });
   }
-  return { source: "eml", text: mail.text ?? "", headerText: headerLines.join("\n"), attachments };
+  const text = mail.text ?? "";
+  return {
+    source: "eml", text, bodyStart: marker && findBodyField(text)?.bodyStart,
+    headerText: headerLines.join("\n"), attachments,
+  };
 }
 
 export async function decodeUpload(filename: string, bytes: Uint8Array): Promise<DecodedUpload> {

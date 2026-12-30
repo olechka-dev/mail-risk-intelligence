@@ -63,7 +63,8 @@ export class PipelineOrchestrator {
     const record = await this.repository.claimNextQueued();
     if (!record) return;
 
-    const { id, originalText, headers, attachments } = record;
+    const { id, headers, attachments } = record;
+    const originalText = record.originalText.slice(record.bodyStart);
     let stage: ProcessingStage = "extracting";
     try {
       const rawExtraction = await runAgent(signal => this.agents.extract({ originalText, headers, attachments }, signal));

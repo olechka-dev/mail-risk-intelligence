@@ -8,10 +8,19 @@ function normalizeEvidence(value: string): string {
   return value.toLowerCase().replace(/\s+/g, " ");
 }
 
-export const attachmentSchema = z.strictObject({
-  filename: text,
-  extractedText: z.string().optional(),
-});
+export enum AttachmentIssue {
+  Unsupported = "unsupported",
+  Unreadable = "unreadable",
+  Unavailable = "unavailable",
+}
+
+export const attachmentSchema = z.discriminatedUnion("status", [
+  z.strictObject({ filename: text, status: z.literal("extracted"), extractedText: z.string().regex(/\S/) }),
+  z.strictObject({
+    filename: text, status: z.enum(AttachmentIssue),
+    extractedText: z.undefined().optional(),
+  }),
+]);
 
 export const processingStatusSchema = z.enum(["queued", "extracting", "assessing", "complete", "failed"]);
 
@@ -30,6 +39,8 @@ export const emailRecordSchema = z.strictObject({
   seedId: text.optional(),
   receivedAt: z.iso.datetime({ offset: true }),
   originalText: z.string(),
+  // Only custom text exports with an explicit Body: field need an offset.
+  bodyStart: z.int().nonnegative().optional(),
   headers: messageHeadersSchema.partial().optional(),
   attachments: z.array(attachmentSchema),
   processing: processingStateSchema,
@@ -39,7 +50,11 @@ export const emailRecordSchema = z.strictObject({
   if ((record.source === "seed") !== (record.seedId !== undefined)) {
     ctx.addIssue({ code: "custom", path: ["seedId"], message: "Only seeded records must carry a seed ID" });
   }
-  if (!record.originalText.trim() && !record.attachments.some(file => file.extractedText?.trim())) {
+  if (record.bodyStart !== undefined && record.bodyStart > record.originalText.length) {
+    ctx.addIssue({ code: "custom", path: ["bodyStart"], message: "Body must start within the decoded message" });
+  }
+  const bodyText = record.originalText.slice(record.bodyStart);
+  if (!bodyText.trim() && !record.attachments.some(file => file.status === "extracted")) {
     ctx.addIssue({ code: "custom", path: ["originalText"], message: "Provide message text or readable attachment text" });
   }
 
@@ -56,7 +71,7 @@ export const emailRecordSchema = z.strictObject({
   const facts = record.extraction?.facts;
   if (!facts?.length) return;
 
-  const body = normalizeEvidence(record.originalText);
+  const body = normalizeEvidence(bodyText);
   const attachments = new Map<string, string | undefined>();
   for (const { filename, extractedText } of record.attachments) {
     // A filename alone cannot identify the source when multiple attachments share it.

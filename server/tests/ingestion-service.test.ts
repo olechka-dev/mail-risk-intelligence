@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { seedMailboxSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { IngestionWriter } from "../src/contracts/ingestion-writer.js";
-import { IngestionService } from "../src/ingestion/ingestion-service.js";
+import { IngestionService, maxDecodedCharacters } from "../src/ingestion/ingestion-service.js";
 
 function setup() {
   const insertOrReturnExisting = vi.fn<IngestionWriter["insertOrReturnExisting"]>()
@@ -22,7 +22,7 @@ describe("IngestionService", () => {
         id: result.id, source: "seed", seedId: row.id, receivedAt: expect.any(String),
         originalText: row.body, processing: { status: "queued" },
         headers: { sender: row.from, recipients: row.to, sentAt: row.date, subject: row.subject },
-        attachments: row.attachments.map(file => ({ filename: file.filename, extractedText: file.extracted_text })),
+        attachments: row.attachments.map(file => ({ filename: file.filename, status: "extracted", extractedText: file.extracted_text })),
       });
     }
     expect(insertOrReturnExisting).toHaveBeenCalledTimes(emails.length);
@@ -73,9 +73,34 @@ describe("IngestionService", () => {
     await service.ingest({ kind: "paste", text });
     await service.ingest({ kind: "upload", filename: "message.txt", bytes: Buffer.from(text) });
     for (const [record] of insertOrReturnExisting.mock.calls) {
-      expect(record.originalText).toBe(body);
+      expect(record.originalText).toBe(text);
+      expect(record.originalText.slice(record.bodyStart)).toBe(body);
       expect(record.headers).toEqual({ sentAt: "2026-07-15", subject: "Outer subject" });
     }
+  });
+
+  it.each([
+    "Please review.\nBody: forwarded text",
+    "  Indented first paragraph.\nBody: forwarded text",
+    "Subject: Outer\n\nFrom: quoted@example.org\nBody: forwarded text",
+    "From: sender@example.org\r\n  \r\nBody: forwarded text",
+  ])("leaves Body: outside the initial header block alone in %j", async text => {
+    const { service, insertOrReturnExisting } = setup();
+    await service.ingest({ kind: "paste", text });
+    const [record] = insertOrReturnExisting.mock.calls[0];
+    expect(record.originalText).toBe(text);
+    expect(record.bodyStart).toBeUndefined();
+  });
+
+  it("preserves forwarded content in MIME bodies without importing quoted headers", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const body = "To: quoted@example.org\nPlease review.\n\nBody: forwarded note";
+    const text = "Subject: Outer\r\n\r\n" + body.replaceAll("\n", "\r\n");
+    await service.ingest({ kind: "upload", filename: "note.eml", bytes: Buffer.from(text) });
+    const [record] = insertOrReturnExisting.mock.calls[0];
+    expect(record.headers).toEqual({ subject: "Outer" });
+    expect(record.originalText).toBe(body);
+    expect(record.bodyStart).toBeUndefined();
   });
 
   it("accepts plain messages with no recognizable headers", async () => {
@@ -93,7 +118,23 @@ describe("IngestionService", () => {
     await service.ingest({ kind: "upload", filename: "note.eml", bytes: Buffer.from(text) });
     const [record] = insertOrReturnExisting.mock.calls[0];
     expect(record.headers).toEqual({ subject: "Review" });
-    expect(record.originalText).toBe("Forwarded note\nFrom: quoted@example.org");
+    expect(record.originalText.slice(record.bodyStart)).toBe("Forwarded note\nFrom: quoted@example.org");
+  });
+
+  it("marks missing seed attachment text as unavailable", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    await service.ingest({ kind: "seed", row: { ...emails[0], attachments: [{ filename: "note.txt" }] } });
+    expect(insertOrReturnExisting.mock.calls[0][0].attachments).toEqual([{ filename: "note.txt", status: "unavailable" }]);
+  });
+
+  it("applies one decoded text budget to the body, headers and attachments before insertion", async () => {
+    const { service, insertOrReturnExisting } = setup();
+    const text = "x".repeat(maxDecodedCharacters);
+    await service.ingest({ kind: "paste", text });
+    const row = { ...emails[0], body: text.slice(0, -500), attachments: [{ filename: "note.txt", extracted_text: "x".repeat(500) }] };
+    await expect(service.ingest({ kind: "seed", row })).rejects.toMatchObject({ code: "too_large" });
+    await expect(service.ingest({ kind: "paste", text: "Subject: A\nBody: " + text })).rejects.toMatchObject({ code: "too_large" });
+    expect(insertOrReturnExisting).toHaveBeenCalledTimes(1);
   });
 
   it("rejects unsupported uploads and invalid content before writing", async () => {
@@ -107,6 +148,7 @@ describe("IngestionService", () => {
         .rejects.toMatchObject({ code: "invalid_input" });
     }
     await expect(service.ingest({ kind: "paste", text: " \n" })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(service.ingest({ kind: "paste", text: "Subject: No content\nBody: " })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(service.ingest({ kind: "seed", row: {} })).rejects.toMatchObject({ code: "invalid_input" });
     expect(insertOrReturnExisting).not.toHaveBeenCalled();
   });

@@ -34,7 +34,10 @@ Before assessment, each fact’s quote must appear in the cited email body or a 
 
 - The mailbox, queue, and results live in server memory. Restarting the server discards uploads and analysis results and imports the seed file again.
 - Each submission is limited to **1 MiB**, including multipart overhead. TXT files must be UTF-8. PDFs need a readable text layer. EML uploads support MIME email and readable TXT or PDF attachments.
-- For pasted or decoded text, a line starting with `Body:` marks where the body begins. Without that field, ingestion keeps the full decoded text. For a date-only header, use a value such as `Date: 2026-07-15`.
+- Ingestion allows **100,000 characters** of analysis input per email across body text, parsed header values, attachment names and extracted text. Larger submissions receive HTTP 413 before queueing. Oversized seed rows are skipped.
+- For pasted text, TXT, PDF and custom EML exports, `Body:` separates the body only in the initial header block. The record keeps the full decoded text and uses `bodyStart` to identify the portion used for extraction and evidence checks. Standard MIME messages keep their decoded body intact, including literal `Body:` lines. Original file bytes are not retained.
+- For a date-only header, use a value such as `Date: 2026-07-15`.
+- Attachment status distinguishes extracted text, unsupported formats, unreadable files and unavailable seed text.
 - Analysis sends content to Groq and depends on its availability and rate limits. Each stage has a 30-second deadline and can retry a transient failure once within that deadline. Risk ratings are model assessments for a reviewer to interpret.
 - The graph uses deterministic entity matching. Organization names and email addresses match case-insensitively. Amounts and ambiguous or masked account references stay local to their source email.
 

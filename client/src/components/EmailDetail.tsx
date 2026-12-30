@@ -1,6 +1,12 @@
-import type { EmailRecord } from "@mail-risk-intelligence/shared";
+import { AttachmentIssue, type EmailRecord } from "@mail-risk-intelligence/shared";
 import { EmailDate } from "./EmailDate";
 import { RiskBadge } from "./RiskBadge";
+
+const attachmentMessages: Record<AttachmentIssue, string> = {
+  [AttachmentIssue.Unsupported]: "Unsupported attachment format.",
+  [AttachmentIssue.Unreadable]: "Could not read text from this attachment.",
+  [AttachmentIssue.Unavailable]: "No attachment text was supplied.",
+};
 
 export function EmailDetail({ record }: { record: EmailRecord }) {
   const { headers, extraction, analysis, processing } = record;
@@ -31,7 +37,7 @@ export function EmailDetail({ record }: { record: EmailRecord }) {
       {record.originalText && <p className="whitespace-pre-wrap">{record.originalText}</p>}
       {record.attachments.map((file, i) => <div key={i} className="attachment">
         <h4>{file.filename}</h4>
-        <p className="whitespace-pre-wrap">{file.extractedText || "No extracted attachment text."}</p>
+        <p className="whitespace-pre-wrap">{file.status === "extracted" ? file.extractedText : attachmentMessages[file.status]}</p>
       </div>)}
     </section>
     {extraction && <section>

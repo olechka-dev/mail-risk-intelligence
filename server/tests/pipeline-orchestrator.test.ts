@@ -3,6 +3,7 @@ import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
 import { TransientAgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
 import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
 import { startPipeline } from "../src/pipeline/start-pipeline.js";
+import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { EmailRepository } from "../src/storage/email-repository.js";
 
 // Route the retry delay through the same fake clock as the stage deadline.
@@ -21,7 +22,7 @@ function setup() {
   function enqueue(id: string) {
     repo.insertOrReturnExisting({
       id, receivedAt: "2026-06-01T00:00:00Z", source: "paste", originalText: "See attached.",
-      headers: { sender: "Sam" }, attachments: [{ filename: "invoice.txt", extractedText: "Total: 10" }],
+      headers: { sender: "Sam" }, attachments: [{ filename: "invoice.txt", status: "extracted", extractedText: "Total: 10" }],
       processing: { status: "queued" },
     });
   }
@@ -44,6 +45,21 @@ afterEach(() => {
 });
 
 describe("PipelineOrchestrator", () => {
+  it("sends only the separated body for extraction and rejects body evidence from the headers", async () => {
+    const { repo, agents, worker } = setup();
+    const text = "Subject: Pay $999\nBody: Please review.";
+    const { id } = await new IngestionService(repo).ingest({ kind: "paste", text });
+    agents.extract.mockResolvedValueOnce({ ...extraction, facts: [
+      { kind: "amount", value: "$999", source: { kind: "body", text: "Pay $999" } },
+    ] });
+    await worker.processNext();
+    expect(agents.extract).toHaveBeenCalledWith({
+      originalText: "Please review.", headers: { subject: "Pay $999" }, attachments: [],
+    }, expect.any(AbortSignal));
+    expect(agents.assess).not.toHaveBeenCalled();
+    expect(await repo.getById(id)).toMatchObject({ originalText: text, processing: { status: "failed", stage: "extracting" } });
+  });
+
   it("claims at five-second intervals, persists extraction before B, and drains the active cycle on stop", async () => {
     const { worker, repo, enqueue, agents } = setup();
     const claim = vi.spyOn(repo, "claimNextQueued");
@@ -61,7 +77,7 @@ describe("PipelineOrchestrator", () => {
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect(agents.extract).toHaveBeenCalledWith({
       originalText: "See attached.", headers: { sender: "Sam" },
-      attachments: [{ filename: "invoice.txt", extractedText: "Total: 10" }],
+      attachments: [{ filename: "invoice.txt", status: "extracted", extractedText: "Total: 10" }],
     }, expect.any(AbortSignal));
     const saved = await repo.getById("first");
     expect(saved).toMatchObject({ processing: { status: "assessing" }, extraction });
