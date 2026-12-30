@@ -100,6 +100,22 @@ describe("EmailRepository", () => {
     expect(repo.insertOrReturnExisting(email("b", { source: "seed", seedId: "s" })).outcome).toBe("created");
   });
 
+  it("checks evidence before committing and isolates saved facts from the assessment input", async () => {
+    const repo = new EmailRepository();
+    repo.insertOrReturnExisting(email("a"));
+    const claimed = await repo.claimNextQueued();
+    const result: Extraction = { ...extraction, facts: [
+      { kind: "statement", value: "Message", source: { kind: "body", text: "Message never sent" } },
+    ] };
+    expect(() => repo.saveExtraction("a", result)).toThrow();
+    expect(await repo.getById("a")).toEqual(claimed);
+
+    result.facts[0].source.text = "Message";
+    repo.saveExtraction("a", result);
+    result.facts[0].value = "Changed by caller";
+    expect((await repo.getById("a"))?.extraction?.facts[0].value).toBe("Message");
+  });
+
   it("isolates stored data from inputs and returned snapshots", async () => {
     const repo = new EmailRepository();
     const input = email("a", { headers: { recipients: ["Sam"] } });

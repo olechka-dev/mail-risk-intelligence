@@ -69,19 +69,18 @@ export class EmailRepository implements IngestionWriter {
   }
 
   private updateStage(id: string, expected: ProcessingStage, changes: Pick<EmailRecord, "processing"> &
-    Partial<Pick<EmailRecord, "extraction" | "analysis">>): EmailRecord {
+    Partial<Pick<EmailRecord, "extraction" | "analysis">>): void {
     const current = this.records.get(id);
     if (current?.processing.status !== expected) {
       throw new Error(`Cannot update email ${id}: expected stage ${expected}.`);
     }
+    // Validate the combined record (including evidence and stage consistency) before replacing it.
     const updated = emailRecordSchema.parse({ ...current, ...changes });
     this.records.set(id, updated);
-    return updated;
   }
 
-  saveExtraction(id: string, extraction: Extraction): Extraction {
-    const updated = this.updateStage(id, "extracting", { extraction, processing: { status: "assessing" } });
-    return structuredClone(updated.extraction!);
+  saveExtraction(id: string, extraction: Extraction): void {
+    this.updateStage(id, "extracting", { extraction, processing: { status: "assessing" } });
   }
 
   saveAnalysis(id: string, analysis: RiskAnalysis): void {

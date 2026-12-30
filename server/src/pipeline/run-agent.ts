@@ -1,14 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { AgentError } from "../contracts/pipeline-agents.js";
 
-type AgentCall = (signal: AbortSignal) => Promise<unknown>;
+type AgentCall<T> = (signal: AbortSignal) => Promise<T>;
 
-export async function runAgent(invoke: AgentCall): Promise<unknown> {
-  const output = await withTimeout(30_000, (signal, checkDeadline) => invokeWithRetry(invoke, signal, checkDeadline));
-  return typeof output === "string" ? JSON.parse(output) : output;
+export function runAgent<T>(invoke: AgentCall<T>): Promise<T> {
+  return withTimeout(30_000, (signal, checkDeadline) => invokeWithRetry(invoke, signal, checkDeadline));
 }
 
-async function invokeWithRetry(invoke: AgentCall, signal: AbortSignal, checkDeadline: () => number) {
+async function invokeWithRetry<T>(invoke: AgentCall<T>, signal: AbortSignal, checkDeadline: () => number) {
   try {
     return await invoke(signal);
   } catch (error) {
@@ -22,9 +21,9 @@ async function invokeWithRetry(invoke: AgentCall, signal: AbortSignal, checkDead
   }
 }
 
-async function withTimeout(
+async function withTimeout<T>(
   timeoutMs: number,
-  run: (signal: AbortSignal, checkDeadline: () => number) => Promise<unknown>,
+  run: (signal: AbortSignal, checkDeadline: () => number) => Promise<T>,
 ) {
   const controller = new AbortController();
   const expiresAt = performance.now() + timeoutMs;

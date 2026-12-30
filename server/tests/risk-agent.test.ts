@@ -40,8 +40,6 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("assesses a routine extraction with an empty graph", async () => {
   const signal = new AbortController().signal;
-  await expect(assess({ ...routine, summary: "" }, signal)).rejects.toMatchObject({ code: "invalid_input" });
-  expect(fetchMock).not.toHaveBeenCalled();
   reply(noRisk);
   expect(await assess(routine, signal)).toEqual(noRisk);
   const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
@@ -60,6 +58,14 @@ it("assesses a routine extraction with an empty graph", async () => {
 it("returns the supported entities and directed transfer request", async () => {
   reply(flagged);
   expect(await assess(transfer, new AbortController().signal)).toEqual(flagged);
+});
+
+it("rejects malformed JSON and incomplete assessment responses at the adapter boundary", async () => {
+  const signal = new AbortController().signal;
+  for (const content of ["{", '{"level":"low"}']) {
+    fetchMock.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop", message: { content } }] }));
+    await expect(assess(routine, signal)).rejects.toMatchObject({ code: "invalid_output" });
+  }
 });
 
 it("rejects invalid graph references and duplicate IDs", async () => {

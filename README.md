@@ -24,7 +24,7 @@ The React client (`client/`) talks to an Express modular monolith (`server/`). B
 1. **Extraction agent** reads the email and attachment text and returns structured headers, a short summary, and facts such as amounts, dates and account references.
 2. **Risk and graph agent** receives the validated extraction and returns a risk level, rationale, tags, entities and directed relationships.
 
-Server startup supplies the two agents through the `PipelineAgents` interface. The Groq adapter translates provider responses into shared `AgentError` codes and passes along any retry delay. The pipeline controls retries and deadlines, validates and saves each stage’s output, and records the stage and reason if processing fails.
+Server startup supplies both agents through `PipelineAgents`. Each adapter uses its shared Zod schema to generate the Groq response format and validate the returned JSON. The pipeline receives typed results, controls retries and deadlines, and records failures using shared `AgentError` codes. Before committing a stage change, the repository validates the combined email record against the shared schema.
 
 Before assessment, each fact’s quote must appear in the cited email body or a uniquely named, readable attachment. The quote must contain the extracted value. Both comparisons ignore case and collapse runs of whitespace. A single unsupported fact fails extraction.
 

@@ -54,8 +54,14 @@ describe("standalone extraction agent", () => {
     expect(extractionPrompt).not.toContain(untrusted.originalText);
     const { strict, schema } = payload.response_format.json_schema;
     expect(strict).toBe(true);
+    expect(schema.properties.sentAt).toEqual({ type: ["string", "null"] });
+    expect(schema.properties.recipients).toEqual({ type: ["array", "null"], items: { type: "string" } });
     expect(schema.required.sort()).toEqual(Object.keys(extractionSchema.shape).sort());
     const fact = schema.properties.facts.items;
+    expect(fact.properties.source.anyOf).toMatchObject([
+      { properties: { kind: { enum: ["body"] } } },
+      { properties: { kind: { enum: ["attachment"] } } },
+    ]);
     for (const obj of [schema, fact, ...fact.properties.source.anyOf]) {
       expect(obj.additionalProperties).toBe(false);
       expect(obj.required.sort()).toEqual(Object.keys(obj.properties).sort());
@@ -63,7 +69,9 @@ describe("standalone extraction agent", () => {
   });
 
   it("returns extracted facts and preserves outer headers over forwarded details", async () => {
-    fetchMock.mockResolvedValue(completion({ ...result, sender: "Alex", recipients: ["Wrong recipient"] }));
+    fetchMock.mockResolvedValue(completion({
+      ...result, sender: "Alex", recipients: ["Wrong recipient"], summary: `  ${result.summary}  `,
+    }));
     expect(await extract(input, signal())).toEqual({ ...result, ...input.headers });
   });
 

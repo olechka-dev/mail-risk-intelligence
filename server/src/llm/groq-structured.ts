@@ -1,3 +1,4 @@
+import type { ZodType } from "zod";
 import { AgentError } from "../contracts/pipeline-agents.js";
 
 export function getGroqConfig() {
@@ -6,7 +7,25 @@ export function getGroqConfig() {
   return key && model ? { key, model } : undefined;
 }
 
-export function strictResponseFormat(name: string, schema: Record<string, unknown>) {
+export function strictResponseFormat(name: string, validator: ZodType) {
+  const { $schema, ...schema } = validator.toJSONSchema({
+    target: "draft-04",
+    override({ jsonSchema: field }) {
+      // Keep the existing Groq wire format. Zod enforces text and date constraints locally.
+      delete field.minLength;
+      delete field.pattern;
+      delete field.format;
+      if (field.oneOf) {
+        field.anyOf = field.oneOf;
+        delete field.oneOf;
+      }
+      if (field.anyOf?.length === 2 && field.anyOf[0].type === "array" && field.anyOf[1].type === "null") {
+        field.type = ["array", "null"];
+        field.items = field.anyOf[0].items;
+        delete field.anyOf;
+      }
+    },
+  });
   return { type: "json_schema", json_schema: { name, strict: true, schema } } as const;
 }
 

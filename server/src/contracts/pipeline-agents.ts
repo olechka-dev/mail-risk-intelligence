@@ -1,11 +1,11 @@
-import type { EmailRecord, Extraction, ProcessingState } from "@mail-risk-intelligence/shared";
+import type { EmailRecord, Extraction, ProcessingState, RiskAnalysis } from "@mail-risk-intelligence/shared";
 
 export type ProcessingStage = Extract<ProcessingState, { status: "failed" }>["stage"];
 export type ExtractionInput = Pick<EmailRecord, "originalText" | "headers" | "attachments">;
 
 export interface PipelineAgents {
-  extract(input: ExtractionInput, signal: AbortSignal): Promise<unknown>;
-  assess(extraction: Extraction, signal: AbortSignal): Promise<unknown>;
+  extract(input: ExtractionInput, signal: AbortSignal): Promise<Extraction>;
+  assess(extraction: Extraction, signal: AbortSignal): Promise<RiskAnalysis>;
 }
 
 export type AgentErrorCode = "invalid_input" | "invalid_output" | "refused" | "truncated"

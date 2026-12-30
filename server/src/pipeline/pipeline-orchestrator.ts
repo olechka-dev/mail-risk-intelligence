@@ -1,4 +1,4 @@
-import { extractionSchema, riskAnalysisSchema } from "@mail-risk-intelligence/shared";
+import { ZodError } from "zod";
 import { AgentError, type AgentErrorCode, type PipelineAgents, type ProcessingStage } from "../contracts/pipeline-agents.js";
 import type { EmailRepository } from "../storage/email-repository.js";
 import { runAgent } from "./run-agent.js";
@@ -21,9 +21,7 @@ const failureReasons: Record<AgentErrorCode | "stage_error", string> = {
 
 function failureCategory(error: unknown) {
   if (error instanceof AgentError) return error.code;
-  if (error instanceof SyntaxError || (error instanceof Error && error.name === "ZodError")) {
-    return "invalid_output";
-  }
+  if (error instanceof ZodError) return "invalid_output";
   return "stage_error";
 }
 
@@ -61,11 +59,11 @@ export class PipelineOrchestrator {
     const originalText = record.originalText.slice(record.bodyStart);
     let stage: ProcessingStage = "extracting";
     try {
-      const rawExtraction = await runAgent(signal => this.agents.extract({ originalText, headers, attachments }, signal));
-      const extraction = this.repository.saveExtraction(id, extractionSchema.parse(rawExtraction));
+      const extraction = await runAgent(signal => this.agents.extract({ originalText, headers, attachments }, signal));
+      this.repository.saveExtraction(id, extraction);
       stage = "assessing";
-      const rawAnalysis = await runAgent(signal => this.agents.assess(extraction, signal));
-      this.repository.saveAnalysis(id, riskAnalysisSchema.parse(rawAnalysis));
+      const analysis = await runAgent(signal => this.agents.assess(extraction, signal));
+      this.repository.saveAnalysis(id, analysis);
     } catch (error) {
       const category = failureCategory(error);
       const name = stage === "extracting" ? "Extraction" : "Risk assessment";

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
 import { AgentError, type PipelineAgents } from "../src/contracts/pipeline-agents.js";
 import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
+import { runAgent } from "../src/pipeline/run-agent.js";
 import { startPipeline } from "../src/pipeline/start-pipeline.js";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { EmailRepository } from "../src/storage/email-repository.js";
@@ -44,6 +45,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("passes agent results through without interpreting strings as JSON", async () => {
+  const value = await runAgent(async () => '{"example":true}');
+  expect(value).toBe('{"example":true}');
+});
+
 describe("PipelineOrchestrator", () => {
   it("sends only the separated body for extraction and rejects body evidence from the headers", async () => {
     const { repo, agents, worker } = setup();
@@ -60,7 +66,7 @@ describe("PipelineOrchestrator", () => {
     expect(await repo.getById(id)).toMatchObject({ originalText: text, processing: { status: "failed", stage: "extracting" } });
   });
 
-  it("claims at five-second intervals, persists extraction before B, and drains the active cycle on stop", async () => {
+  it("polls on schedule, persists extraction before assessment, and drains the active cycle on stop", async () => {
     const { worker, repo, enqueue, agents } = setup();
     const claim = vi.spyOn(repo, "claimNextQueued");
     worker.start();
@@ -71,8 +77,7 @@ describe("PipelineOrchestrator", () => {
     expect(claim).toHaveBeenCalledTimes(1);
     enqueue("first");
     enqueue("second");
-    let finish!: (value: unknown) => void;
-    agents.extract.mockResolvedValueOnce(JSON.stringify({ ...extraction, summary: "  Invoice attached.  " }));
+    let finish!: (value: RiskAnalysis) => void;
     agents.assess.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
     expect(agents.extract).toHaveBeenCalledWith({
@@ -85,7 +90,7 @@ describe("PipelineOrchestrator", () => {
     await vi.advanceTimersByTimeAsync(pollingIntervalMs*2);
     expect(claim).toHaveBeenCalledTimes(2);
     const stopping = worker.stop();
-    finish(JSON.stringify(analysis));
+    finish(analysis);
     await stopping;
     await worker.stop();
     await vi.advanceTimersByTimeAsync(pollingIntervalMs);
@@ -94,9 +99,7 @@ describe("PipelineOrchestrator", () => {
     expect(claim).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    ["malformed JSON", "{"],
-    ["invalid fields", { summary: "Missing fields" }],
+  it.each<[string, Extraction]>([
     ["fabricated body quote", { ...extraction, facts: [
       ...extraction.facts, { kind: "amount", value: "$999", source: { kind: "body", text: "Pay $999" } },
     ] }],
@@ -120,7 +123,7 @@ describe("PipelineOrchestrator", () => {
     expect((await repo.getById("second"))?.processing.status).toBe("complete");
   });
 
-  it("keeps extraction on invalid B output and rejects stale stage writes", async () => {
+  it("keeps extraction on invalid assessment output and rejects stale stage writes", async () => {
     const { worker, repo, enqueue, agents } = setup();
     enqueue("id");
     expect(() => repo.saveExtraction("id", extraction)).toThrow();
@@ -137,7 +140,7 @@ describe("PipelineOrchestrator", () => {
   it("aborts a hung assessment at its deadline and ignores a late result", async () => {
     const { worker, repo, enqueue, agents } = setup();
     enqueue("id");
-    let finish!: (value: unknown) => void;
+    let finish!: (value: RiskAnalysis) => void;
     agents.assess.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     const pending = worker.processNext();
     await vi.advanceTimersByTimeAsync(30_000);
