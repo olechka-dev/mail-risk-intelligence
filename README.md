@@ -43,7 +43,15 @@ Before assessment, each fact’s quote must appear in the cited email body or a 
 - For a date-only header, use a value such as `Date: 2026-07-15`.
 - Attachment status distinguishes extracted text, unsupported formats, unreadable files and unavailable seed text.
 - Analysis sends content to Groq and depends on its availability and rate limits. Each stage has a 30-second deadline and can retry a transient failure once within that deadline. Risk ratings are model assessments for a reviewer to interpret.
-- The graph uses deterministic entity matching. Organization names and email addresses match case-insensitively. Amounts and ambiguous or masked account references stay local to their source email.
+
+## Graph identity rules
+
+`server/src/domain/entity-resolver.ts` matches entities of the same kind. It normalizes Unicode to NFC, trims labels and collapses whitespace for matching. The graph displays the first matching label and retains all source email IDs.
+
+- **People** link across messages only when the label contains a single explicit mailbox, such as `sam@example.org` or `Sam <sam@example.org>`. Mailboxes match case-insensitively. A name alone stays local to its email and entity ID, even when another message mentions the same name and organization.
+- **Organizations** match by case-insensitive name. **Locations** match by case-sensitive label. A mailbox used as a label takes precedence for either kind.
+- **Accounts** match by mailbox, numeric identifier of at least five digits, IBAN-like identifier or exact account code. Numeric and IBAN-like identifiers ignore spaces and hyphens and retain leading zeros. IBAN-like identifiers ignore case. Masked references and short numeric suffixes stay local.
+- **Amounts** always stay local. Relationships merge only when both resolved endpoints, direction and predicate match.
 
 ## Development commands
 
