@@ -3,21 +3,22 @@ import {
   knowledgeGraphSchema, type Entity, type EmailRecord, type Relationship,
 } from "@mail-risk-intelligence/shared";
 import { GraphService } from "../src/graph/graph-service.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import type { IngestionWriter } from "../src/contracts/email-repository.js";
+import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
 
 function queued(id: string): EmailRecord {
   return { id, source: "paste", originalText: "Message", attachments: [],
     receivedAt: "2026-07-01T08:00:00Z", processing: { status: "queued" } };
 }
 const extraction = { subject: "Receipt", sender: null, recipients: null, sentAt: null, summary: "Receipt", facts: [] };
-function complete(repo: EmailRepository, id: string, entities: Entity[], relationships: Relationship[] = []) {
+function complete(repo: IngestionWriter, id: string, entities: Entity[], relationships: Relationship[] = []) {
   repo.insertOrReturnExisting({ ...queued(id), processing: { status: "complete" }, extraction,
     analysis: { level: "none", rationale: "Routine", tags: [], entities, relationships } });
 }
 
 describe("GraphService", () => {
   it("merges exact typed identifiers and keeps amounts and partial accounts local", () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const entities: Entity[] = [
       { id: "o", kind: "organization", label: "River Bank" },
       { id: "p", kind: "person", label: "Alex <A@Example.org>" },
@@ -45,7 +46,7 @@ describe("GraphService", () => {
   });
 
   it("remaps reused local IDs and deduplicates only identical directed edges with their sources", () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const person: Entity = { id: "1", kind: "person", label: "Sam" };
     const org: Entity = { id: "2", kind: "organization", label: "Desk" };
     const request = { fromId: "1", predicate: "contacts", toId: "2" };
@@ -68,7 +69,7 @@ describe("GraphService", () => {
   });
 
   it("merges complete account codes and formatted IBANs but keeps ambiguous suffixes separate", () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     for (const id of ["one", "two"]) {
       complete(repo, id, [
         { id: "code", kind: "account", label: "ACCT-7049" },
@@ -81,7 +82,7 @@ describe("GraphService", () => {
   });
 
   it("excludes queued, in-progress and failed records and picks up a newly completed analysis", () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const service = new GraphService(repo);
     repo.insertOrReturnExisting(queued("q"));
     repo.insertOrReturnExisting({ ...queued("x"), processing: { status: "extracting" } });
@@ -96,7 +97,7 @@ describe("GraphService", () => {
   });
 
   it("returns a valid empty graph for an empty mailbox", () => {
-    expect(knowledgeGraphSchema.parse(new GraphService(new EmailRepository()).getGraph()))
+    expect(knowledgeGraphSchema.parse(new GraphService(new InMemoryEmailRepository()).getGraph()))
       .toEqual({ nodes: [], edges: [], sourceEmails: [] });
   });
 });

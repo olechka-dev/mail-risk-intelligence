@@ -1,6 +1,5 @@
-import type { EmailRecord, Extraction, ProcessingState, RiskAnalysis } from "@mail-risk-intelligence/shared";
+import type { EmailRecord, Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
 
-export type ProcessingStage = Extract<ProcessingState, { status: "failed" }>["stage"];
 export type ExtractionInput = Pick<EmailRecord, "originalText" | "headers" | "attachments">;
 
 export interface PipelineAgents {

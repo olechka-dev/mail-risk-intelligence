@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { seedMailboxSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, vi } from "vitest";
-import type { IngestionWriter } from "../src/contracts/ingestion-writer.js";
+import type { IngestionWriter } from "../src/contracts/email-repository.js";
 import { IngestionService, maxDecodedCharacters } from "../src/ingestion/ingestion-service.js";
 
 function setup() {

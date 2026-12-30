@@ -4,7 +4,7 @@ import { AgentError, type PipelineAgents } from "../src/contracts/pipeline-agent
 import { PipelineOrchestrator, pollingIntervalMs } from "../src/pipeline/pipeline-orchestrator.js";
 import { runAgent } from "../src/pipeline/run-agent.js";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
 
 // Route the retry delay through the same fake clock as the stage deadline.
 vi.mock("node:timers/promises", () => ({
@@ -18,7 +18,7 @@ const extraction: Extraction = {
 const analysis: RiskAnalysis = { level: "low", rationale: "Routine invoice.", tags: [], entities: [], relationships: [] };
 
 function setup() {
-  const repo = new EmailRepository();
+  const repo = new InMemoryEmailRepository();
   function enqueue(id: string) {
     repo.insertOrReturnExisting({
       id, receivedAt: "2026-06-01T00:00:00Z", source: "paste", originalText: "See attached.",

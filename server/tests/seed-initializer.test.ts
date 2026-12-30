@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
 import { SeedInitializer } from "../src/ingestion/seed-initializer.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
 
 const created = { outcome: "created", id: "record", processing: { status: "queued" } } as const;
 const emptySummary = { created: 0, existing: 0, rejected: 0 };
@@ -49,7 +49,7 @@ describe("SeedInitializer", () => {
 
   it("ingests the configured fixture into the repository and preserves the queue on reimport", async () => {
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
-    const repository = new EmailRepository();
+    const repository = new InMemoryEmailRepository();
     const initializer = new SeedInitializer(new IngestionService(repository));
     const path = "data/mock_mailbox_data.json";
     expect(await initializer.initialize(path)).toEqual({ created: 10, existing: 0, rejected: 0 });

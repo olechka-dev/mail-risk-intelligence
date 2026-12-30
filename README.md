@@ -19,14 +19,16 @@ The React client (`client/`) talks to an Express modular monolith (`server/`). B
 
 **Server lifecycle.** The entry point in `server/src/index.ts` loads environment settings once through `config.ts`. `bootstrap.ts` builds the services and optional pipeline, and `app.ts` wires the HTTP routes. Importing these modules leaves the mailbox, network and timers untouched. Startup imports the seed mailbox and opens the HTTP listener before starting the worker. On SIGINT or SIGTERM, the server stops accepting requests and polling, then waits for active requests and the current email to finish.
 
-**Two paths into one inbox.** At startup, `SeedInitializer` reads the configured mock mailbox and submits each JSON record to `IngestionService`. During use, `EmailController` sends pasted text and file uploads from `POST /api/emails` to that same service. Ingestion decodes uploads, normalizes headers, body and attachment text, and inserts a queued record into `EmailRepository`. The repository owns the mailbox and its FIFO processing queue.
+**Two paths into one inbox.** At startup, `SeedInitializer` reads the configured mock mailbox and submits each JSON record to `IngestionService`. During use, `EmailController` sends pasted text and file uploads from `POST /api/emails` to that same service. Ingestion decodes uploads, normalizes headers, body and attachment text, and inserts a queued record.
+
+**Storage and processing rules.** The `EmailRepository` contract groups four interfaces for ingestion, inbox reads, pipeline updates and graph reads. Each caller depends only on the operations it uses. `InMemoryEmailRepository` owns the mailbox, seed deduplication and FIFO queue. It claims an email and updates its state in one synchronous operation. Pure functions in `domain/email-processing.ts` validate transitions, while `domain/email-projections.ts` selects the fields for inbox summaries and graph construction.
 
 **Two agents per email.** `PipelineOrchestrator` polls the repository every 10 seconds, claims one queued email, and runs two Groq agents in sequence.
 
 1. **Extraction agent** reads the email and attachment text and returns structured headers, a short summary, and facts such as amounts, dates and account references.
 2. **Risk and graph agent** receives the validated extraction and returns a risk level, rationale, tags, entities and directed relationships.
 
-Server startup supplies both agents through `PipelineAgents`. Each adapter uses its shared Zod schema to generate the Groq response format and validate the returned JSON. The pipeline receives typed results, controls retries and deadlines, and records failures using shared `AgentError` codes. Before committing a stage change, the repository validates the combined email record against the shared schema.
+Server startup supplies both agents through `PipelineAgents`. Each adapter uses its shared Zod schema to generate the Groq response format and validate the returned JSON. The pipeline receives typed results, controls retries and deadlines, and records failures using shared `AgentError` codes. Each transition validates the combined email record against the shared schema before the repository saves it.
 
 Before assessment, each fact’s quote must appear in the cited email body or a uniquely named, readable attachment. The quote must contain the extracted value. Both comparisons ignore case and collapse runs of whitespace. A single unsupported fact fails extraction.
 

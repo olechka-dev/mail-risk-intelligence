@@ -6,10 +6,10 @@ import { SeedInitializer } from "./ingestion/seed-initializer.js";
 import { createExtractionAgent } from "./pipeline/agents/extraction-agent.js";
 import { createRiskAgent } from "./pipeline/agents/risk-agent.js";
 import { PipelineOrchestrator } from "./pipeline/pipeline-orchestrator.js";
-import { EmailRepository } from "./storage/email-repository.js";
+import { InMemoryEmailRepository } from "./storage/in-memory-email-repository.js";
 
 export function bootstrap({ groq }: ServerConfig) {
-  const repository = new EmailRepository();
+  const repository = new InMemoryEmailRepository();
   const ingestion = new IngestionService(repository);
   const initializer = new SeedInitializer(ingestion);
   const app = createApp({ repository, ingestion, graph: new GraphService(repository) });

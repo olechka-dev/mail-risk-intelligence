@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Entity, GraphEdge, GraphNode, KnowledgeGraph } from "@mail-risk-intelligence/shared";
-import type { EmailRepository } from "../storage/email-repository.js";
+import type { AnalysisReader } from "../contracts/email-repository.js";
 
 function globalId(prefix: string, ...parts: string[]): string {
   return prefix + "-" + createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
@@ -37,7 +37,7 @@ function addSource(item: GraphNode | GraphEdge, emailId: string) {
 }
 
 export class GraphService {
-  constructor(private readonly repository: Pick<EmailRepository, "completedAnalyses">) {}
+  constructor(private readonly repository: AnalysisReader) {}
 
   getGraph(): KnowledgeGraph {
     const nodes = new Map<string, GraphNode>();

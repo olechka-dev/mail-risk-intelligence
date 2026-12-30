@@ -1,11 +1,10 @@
 import { ZodError } from "zod";
-import { AgentError, type AgentErrorCode, type PipelineAgents, type ProcessingStage } from "../contracts/pipeline-agents.js";
-import type { EmailRepository } from "../storage/email-repository.js";
+import type { PipelineRepository } from "../contracts/email-repository.js";
+import { AgentError, type AgentErrorCode, type PipelineAgents } from "../contracts/pipeline-agents.js";
+import type { ProcessingStage } from "../domain/email-processing.js";
 import { runAgent } from "./run-agent.js";
 
 export const pollingIntervalMs = 10_000;
-
-type PipelineRepository = Pick<EmailRepository, "claimNextQueued" | "saveExtraction" | "saveAnalysis" | "failStage">;
 
 const failureReasons: Record<AgentErrorCode | "stage_error", string> = {
   invalid_input: "received invalid input",

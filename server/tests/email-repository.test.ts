@@ -1,7 +1,7 @@
 import { emailPageSchema, type EmailRecord, type Extraction } from "@mail-risk-intelligence/shared";
 import { describe, expect, it } from "vitest";
 import { IngestionService } from "../src/ingestion/ingestion-service.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import { InMemoryEmailRepository } from "../src/storage/in-memory-email-repository.js";
 
 function email(id: string, fields: Partial<EmailRecord> = {}): EmailRecord {
   return {
@@ -15,9 +15,9 @@ const extraction: Extraction = {
   summary: "An ordinary message.", facts: [],
 };
 
-describe("EmailRepository", () => {
+describe("InMemoryEmailRepository", () => {
   it("deduplicates simultaneous seed imports and preserves state and order on reimport", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const service = new IngestionService(repo);
     const row = {
       id: "seed-1", from: "Sam", to: [], subject: "Original", date: "2026-05-01T00:00:00Z",
@@ -37,7 +37,7 @@ describe("EmailRepository", () => {
   });
 
   it("claims each queued record once in insertion order even with overlapping polls", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     repo.insertOrReturnExisting(email("first"));
     repo.insertOrReturnExisting(email("second", { receivedAt: "2020-01-01T00:00:00Z" }));
     const [a, b, empty] = await Promise.all([repo.claimNextQueued(), repo.claimNextQueued(), repo.claimNextQueued()]);
@@ -49,7 +49,7 @@ describe("EmailRepository", () => {
   });
 
   it("pages through all statuses newest insertion first and projects inbox fields", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const records = [
       email("queued"),
       email("extracting", { processing: { status: "extracting" } }),
@@ -76,7 +76,7 @@ describe("EmailRepository", () => {
   });
 
   it("returns empty pages with the total and rejects invalid pagination", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     expect(await repo.listEmails(0, 10)).toEqual({ items: [], total: 0 });
     repo.insertOrReturnExisting(email("a"));
     for (const [offset, count] of [[0, 0], [1, 1], [500, 2]]) {
@@ -89,7 +89,7 @@ describe("EmailRepository", () => {
   });
 
   it("rejects invalid records and conflicting IDs before changing storage or indexes", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     repo.insertOrReturnExisting(email("a"));
     expect(() => repo.insertOrReturnExisting(email("bad", { originalText: "" }))).toThrow();
     expect(() => repo.insertOrReturnExisting(email("a", { source: "seed", seedId: "s" }))).toThrow("Email ID already exists: a");
@@ -101,7 +101,7 @@ describe("EmailRepository", () => {
   });
 
   it("checks evidence before committing and isolates saved facts from the assessment input", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     repo.insertOrReturnExisting(email("a"));
     const claimed = await repo.claimNextQueued();
     const result: Extraction = { ...extraction, facts: [
@@ -117,7 +117,7 @@ describe("EmailRepository", () => {
   });
 
   it("isolates stored data from inputs and returned snapshots", async () => {
-    const repo = new EmailRepository();
+    const repo = new InMemoryEmailRepository();
     const input = email("a", { headers: { recipients: ["Sam"] } });
     const result = repo.insertOrReturnExisting(input);
     input.headers!.recipients!.push("Other");
@@ -129,5 +129,13 @@ describe("EmailRepository", () => {
     const claimed = (await repo.claimNextQueued())!;
     claimed.processing.status = "queued";
     expect(await repo.getById("a")).toMatchObject({ headers: { recipients: ["Sam"] }, processing: { status: "extracting" } });
+    repo.saveExtraction("a", extraction);
+    repo.saveAnalysis("a", {
+      level: "none", rationale: "Routine.", tags: [], relationships: [],
+      entities: [{ id: "p", kind: "person", label: "Sam" }],
+    });
+    const [graphRecord] = [...repo.completedAnalyses()];
+    graphRecord.entities[0].label = "Changed";
+    expect((await repo.getById("a"))?.analysis?.entities[0].label).toBe("Sam");
   });
 });

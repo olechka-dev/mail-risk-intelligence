@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AttachmentIssue, emailRecordSchema, rawEmailSchema, type EmailRecord } from "@mail-risk-intelligence/shared";
-import type { IngestionResult, IngestionWriter } from "../contracts/ingestion-writer.js";
+import type { IngestionResult, IngestionWriter } from "../contracts/email-repository.js";
 import { decodeUpload } from "./decode-upload.js";
 import { IngestionInputError } from "./ingestion-input-error.js";
 import { findBodyField, readTextHeaders } from "./text-headers.js";

@@ -4,7 +4,7 @@ import {
   pasteEmailSchema, type ApiError,
 } from "@mail-risk-intelligence/shared";
 import { IngestionInputError, type IngestionInput, type IngestionService } from "../ingestion/ingestion-service.js";
-import type { EmailRepository } from "../storage/email-repository.js";
+import type { EmailReader } from "../contracts/email-repository.js";
 
 const bodyLimit = "1mb";
 
@@ -57,7 +57,7 @@ function classifyError(error: unknown): RequestError {
 }
 
 export function createEmailController(
-  repository: Pick<EmailRepository, "listEmails" | "getById">,
+  repository: EmailReader,
   ingestion: Pick<IngestionService, "ingest">,
 ) {
   const router = Router();
