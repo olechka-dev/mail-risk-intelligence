@@ -2,12 +2,13 @@ import cors from "cors";
 import express from "express";
 import { ApplicationError } from "./application-error.js";
 import type { Logger } from "./logger.js";
-import { errorHandler, requestLogging } from "./routes/request-logging.js";
 import type { EmailReader } from "./contracts/email-repository.js";
 import type { GraphService } from "./graph/graph-service.js";
 import type { IngestionService } from "./ingestion/ingestion-service.js";
-import { createEmailController } from "./routes/email-controller.js";
-import { createGraphController } from "./routes/graph-controller.js";
+import { createEmailController } from "./http/email-controller.js";
+import { errorHandler } from "./http/error-handler.js";
+import { createGraphController } from "./http/graph-controller.js";
+import { requestLogging } from "./http/request-logging.js";
 
 interface AppDependencies {
   log: Logger;

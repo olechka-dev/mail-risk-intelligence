@@ -4,8 +4,8 @@ import { GraphService } from "./graph/graph-service.js";
 import { IngestionService } from "./ingestion/ingestion-service.js";
 import { SeedInitializer } from "./ingestion/seed-initializer.js";
 import { createLogger } from "./logger.js";
-import { createExtractionAgent } from "./pipeline/agents/extraction-agent.js";
-import { createRiskAgent } from "./pipeline/agents/risk-agent.js";
+import { createExtractionAgent } from "./llm/extraction-agent.js";
+import { createRiskAgent } from "./llm/risk-agent.js";
 import { PipelineOrchestrator } from "./pipeline/pipeline-orchestrator.js";
 import { InMemoryEmailRepository } from "./storage/in-memory-email-repository.js";
 

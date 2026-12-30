@@ -1,5 +1,5 @@
 import { riskAnalysisSchema } from "@mail-risk-intelligence/shared";
-import { strictResponseFormat } from "../../llm/groq-structured.js";
+import { strictResponseFormat } from "./groq-structured.js";
 
 export const riskPrompt = `Assess the risk in one email for a compliance reviewer using only the supplied extraction. Return one JSON object matching the response schema.
 

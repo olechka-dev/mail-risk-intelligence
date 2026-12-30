@@ -1,7 +1,7 @@
 import { riskAnalysisSchema } from "@mail-risk-intelligence/shared";
-import type { GroqConfig } from "../../config.js";
-import { AgentError, type PipelineAgents } from "../../contracts/pipeline-agents.js";
-import { requestStructuredJson } from "../../llm/groq-structured.js";
+import type { GroqConfig } from "../config.js";
+import { AgentError, type PipelineAgents } from "../contracts/pipeline-agents.js";
+import { requestStructuredJson } from "./groq-structured.js";
 import { riskPrompt, riskResponseFormat } from "./risk-prompt.js";
 
 export function createRiskAgent(config: GroqConfig): PipelineAgents["assess"] {

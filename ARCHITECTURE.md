@@ -126,7 +126,7 @@ Follow `X-Request-Id` to `http.accepted`, then use `emailId` across worker event
 - On `stage.failed`, inspect `stage`, `operation`, `category`, and `error.message`. For example, `extracting` with `save` and `invalid_output` can indicate a failed evidence check. Validation issues include the field path and reason.
 - `error.provider` carries available Groq diagnostics and its request ID for that model call. `error.cause` preserves underlying errors. If recording the failure itself fails, `stage.failure_not_saved` identifies the second error and the record may remain in progress.
 
-[Express middleware](server/src/routes/request-logging.ts) maps application codes to HTTP statuses and safe client messages. The [logger](server/src/logger.ts) excludes raw payloads and filters credentials and recognizable input echoes. Treat logs as sensitive because provider messages are free-form.
+[Request logging](server/src/http/request-logging.ts) assigns a request ID and tracks timing. The [Express error handler](server/src/http/error-handler.ts) maps application codes to HTTP statuses and safe client messages. The [logger](server/src/logger.ts) excludes raw payloads and filters credentials and recognizable input echoes. Treat logs as sensitive because provider messages are free-form.
 
 ## Persistence and scaling
 

@@ -1,7 +1,7 @@
 import { extractionSchema, type Extraction } from "@mail-risk-intelligence/shared";
-import type { GroqConfig } from "../../config.js";
-import { AgentError, type ExtractionInput, type PipelineAgents } from "../../contracts/pipeline-agents.js";
-import { requestStructuredJson } from "../../llm/groq-structured.js";
+import type { GroqConfig } from "../config.js";
+import { AgentError, type ExtractionInput, type PipelineAgents } from "../contracts/pipeline-agents.js";
+import { requestStructuredJson } from "./groq-structured.js";
 import { extractionPrompt, extractionResponseFormat } from "./extraction-prompt.js";
 
 function applyHeaders(result: Extraction, headers: ExtractionInput["headers"]): Extraction {

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractionSchema, type Extraction } from "@mail-risk-intelligence/shared";
 import { AgentError, type ExtractionInput } from "../src/contracts/pipeline-agents.js";
-import { createExtractionAgent } from "../src/pipeline/agents/extraction-agent.js";
-import { extractionPrompt, extractionResponseFormat } from "../src/pipeline/agents/extraction-prompt.js";
+import { createExtractionAgent } from "../src/llm/extraction-agent.js";
+import { extractionPrompt, extractionResponseFormat } from "../src/llm/extraction-prompt.js";
 
 const extract = createExtractionAgent({ key: "test-only-key", model: "configured-test-model" });
 const input: ExtractionInput = {

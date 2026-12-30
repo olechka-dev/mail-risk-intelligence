@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
-import { createRiskAgent } from "../src/pipeline/agents/risk-agent.js";
-import { riskPrompt } from "../src/pipeline/agents/risk-prompt.js";
+import { createRiskAgent } from "../src/llm/risk-agent.js";
+import { riskPrompt } from "../src/llm/risk-prompt.js";
 
 const assess = createRiskAgent({ key: "test-key", model: "test-model" });
 const routine: Extraction = {

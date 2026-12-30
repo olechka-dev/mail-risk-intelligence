@@ -1,5 +1,5 @@
 import { extractionSchema } from "@mail-risk-intelligence/shared";
-import { strictResponseFormat } from "../../llm/groq-structured.js";
+import { strictResponseFormat } from "./groq-structured.js";
 
 export const extractionPrompt = `You extract evidence from one email for a compliance reviewer. Return one JSON object matching the supplied schema. Describe who is involved, what the author says, and what is requested.
 

@@ -23,8 +23,9 @@ The Express server is a **modular monolith**. The API and background worker shar
 | Component | Responsibility |
 | --- | --- |
 | [React client](client/src/) | Submit mail, inspect evidence and risk, and navigate from graph nodes to source emails. |
-| [API](server/src/routes/) and [ingestion](server/src/ingestion/) | Serve inbox and graph requests, decode submissions, and queue mail. |
+| [HTTP API](server/src/http/) and [ingestion](server/src/ingestion/) | Serve inbox and graph requests, decode submissions, and queue mail. |
 | [Processing pipeline](server/src/pipeline/) | Coordinate extraction and risk assessment, including retries and deadlines. |
+| [LLM agents](server/src/llm/) | Build prompts, call Groq, and validate model responses. |
 | [Domain](server/src/domain/) and [storage](server/src/storage/) | Enforce processing and identity rules and keep the mailbox and queue in memory. |
 | [Graph service](server/src/graph/) | Combine completed analyses into a graph with links to the contributing emails. |
 | [Shared schemas](shared/src/schemas/) | Define types and validation rules for API data, evidence, and model output. |
