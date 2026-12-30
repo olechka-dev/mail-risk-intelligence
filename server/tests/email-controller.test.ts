@@ -1,26 +1,21 @@
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import express from "express";
 import { apiErrorSchema, emailAcceptedSchema, emailPageSchema, emailRecordSchema } from "@mail-risk-intelligence/shared";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { IngestionService } from "../src/ingestion/ingestion-service.js";
-import { SeedInitializer } from "../src/ingestion/seed-initializer.js";
-import { createEmailController } from "../src/routes/email-controller.js";
-import { EmailRepository } from "../src/storage/email-repository.js";
+import { bootstrap } from "../src/bootstrap.js";
+import { captureLogs } from "./capture-logs.js";
 
 async function startApi() {
-  const repository = new EmailRepository();
-  const ingestion = new IngestionService(repository);
-  const app = express();
-  app.use("/api/emails", createEmailController(repository, ingestion));
+  const { log, entries } = captureLogs();
+  const { app, repository, initializer } = bootstrap({ port: 0 }, log);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   onTestFinished(() => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
   }));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, url: origin + "/api/emails", ingestion, repository };
+  return { origin, url: origin + "/api/emails", initializer, repository, entries };
 }
 
 function upload(content: BlobPart, filename: string) {
@@ -31,8 +26,8 @@ function upload(content: BlobPart, filename: string) {
 
 describe("email HTTP routes", () => {
   it("lists seeded emails and makes paste and TXT submissions immediately available by ID", async () => {
-    const { url, origin, ingestion } = await startApi();
-    const summary = await new SeedInitializer(ingestion).initialize("data/mock_mailbox_data.json");
+    const { url, origin, initializer } = await startApi();
+    const summary = await initializer.initialize("data/mock_mailbox_data.json");
     const response = await fetch(url);
     expect(response.status).toBe(200);
     const seeded = emailPageSchema.parse(await response.json());
@@ -65,8 +60,8 @@ describe("email HTTP routes", () => {
     expect(await empty.json()).toEqual({ items: [], total });
   });
 
-  it("queues decoded PDF and MIME uploads with the same header and body extraction as TXT", async () => {
-    const { url, repository } = await startApi();
+  it("separates PDF export headers and preserves MIME content and attachment outcomes", async () => {
+    const { url, repository, entries } = await startApi();
     const pdf = readFileSync(new URL("./fixtures/payment-receipt.pdf", import.meta.url));
     const eml = [
       "From: finance@example.org", "To: review@example.org", "Date: 2026-07-15",
@@ -77,30 +72,51 @@ describe("email HTTP routes", () => {
       "--receipt", "Content-Type: application/pdf", 'Content-Disposition: attachment; filename="receipt.pdf"',
       "Content-Transfer-Encoding: base64", "", pdf.toString("base64"),
       "--receipt", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="notes.txt"',
-      "", "Paid in full.", "--receipt--", "",
+      "", "Paid in full.",
+      "--receipt", "Content-Type: image/png", 'Content-Disposition: attachment; filename="logo.png"',
+      "", "Image data",
+      "--receipt", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="bad.txt"',
+      "Content-Transfer-Encoding: base64", "", "/w==", "--receipt--", "",
     ].join("\r\n");
     const cases = [
       { filename: "receipt.PDF", data: new Uint8Array(pdf), source: "pdf", subject: "Payment receipt",
-        originalText: "First page.\nSecond page." },
+        body: "First page.\nSecond page." },
       { filename: "message.EML", data: eml, source: "eml", subject: "Résumé",
-        originalText: "Café receipt.\nSecond line." },
+        body: "Body: Café receipt.\nSecond line." },
     ];
-    for (const { filename, data, source, subject, originalText } of cases) {
+    for (const { filename, data, source, subject, body } of cases) {
       const response = await fetch(url, { method: "POST", body: upload(data, filename) });
       expect(response.status).toBe(202);
       const { id } = emailAcceptedSchema.parse(await response.json());
       const record = emailRecordSchema.parse(await (await fetch(url + "/" + id)).json());
-      expect(record).toMatchObject({ id, source, originalText, processing: { status: "queued" },
+      expect(record).toMatchObject({ id, source, processing: { status: "queued" },
         headers: { subject, sender: "finance@example.org", sentAt: "2026-07-15" } });
+      expect(record.originalText.slice(record.bodyStart)).toBe(body);
+      if (source === "pdf") expect(record.originalText).toContain("Subject: Payment receipt");
       expect((await repository.claimNextQueued())?.id).toBe(id);
       if (source === "eml") {
+        expect(entries).toContainEqual(expect.objectContaining({
+          event: "attachment.failed", stage: "attachment.decode", attachmentIndex: 3, emailId: id,
+          error: expect.objectContaining({ message: "The .txt file must contain UTF-8 text." }),
+        }));
+        expect(JSON.stringify(entries)).not.toMatch(/bad\.txt|Paid in full/);
         expect(record.headers?.recipients).toEqual(["review@example.org"]);
         expect(record.attachments).toEqual([
-          { filename: "receipt.pdf", extractedText: expect.stringContaining("First page.\nSecond page.") },
-          { filename: "notes.txt", extractedText: "Paid in full." },
+          { filename: "receipt.pdf", status: "extracted", extractedText: expect.stringContaining("First page.\nSecond page.") },
+          { filename: "notes.txt", status: "extracted", extractedText: "Paid in full." },
+          { filename: "logo.png", status: "unsupported" },
+          { filename: "bad.txt", status: "unreadable" },
         ]);
       }
     }
+  });
+
+  it("returns 413 for excessive decoded text even below the HTTP size limit", async () => {
+    const { url } = await startApi();
+    const response = await fetch(url, { method: "POST", body: upload("x".repeat(100_001), "mail.txt") });
+    expect(response.status).toBe(413);
+    expect(apiErrorSchema.parse(await response.json()).error.code).toBe("too_large");
+    expect(await (await fetch(url)).json()).toEqual({ items: [], total: 0 });
   });
 
   it("validates pagination and reports a missing email", async () => {
@@ -144,9 +160,7 @@ describe("email HTTP routes", () => {
   });
 
   it("logs unexpected failures and returns a generic server error", async () => {
-    const { url, repository } = await startApi();
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    onTestFinished(() => { log.mockRestore(); });
+    const { url, repository, entries } = await startApi();
     const failure = new Error("private storage details");
     vi.spyOn(repository, "listEmails").mockRejectedValueOnce(failure);
     const response = await fetch(url);
@@ -154,6 +168,33 @@ describe("email HTTP routes", () => {
     const { error } = apiErrorSchema.parse(await response.json());
     expect(error.code).toBe("internal_error");
     expect(error.message).not.toContain(failure.message);
-    expect(log).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(entries).toEqual([expect.objectContaining({
+      event: "http.failed", stage: "emails.list", status: 500, requestId: response.headers.get("x-request-id"),
+      error: expect.objectContaining({ message: failure.message }),
+    })]);
+  });
+
+  it("handles graph failures through the same middleware without logging query values", async () => {
+    const { origin, repository, entries } = await startApi();
+    vi.spyOn(repository, "completedAnalyses").mockImplementation(() => { throw new Error("Graph storage offline"); });
+    const response = await fetch(origin + "/api/graph?token=private-query");
+    expect(response.status).toBe(500);
+    const { error } = apiErrorSchema.parse(await response.json());
+    expect(error.code).toBe("internal_error");
+    expect(error.message).not.toContain("Graph storage offline");
+    expect(entries[0]).toMatchObject({ stage: "graph.build", category: "internal_error", error: { message: "Graph storage offline" } });
+    expect(JSON.stringify(entries)).not.toContain("private-query");
+  });
+
+  it("correlates accepted mail with the request and omits raw input even on JSON parse errors", async () => {
+    const { url, entries } = await startApi();
+    const options = { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer private-token" } };
+    const response = await fetch(url, { ...options, body: JSON.stringify({ text: "private-email" }) });
+    const { id } = emailAcceptedSchema.parse(await response.json());
+    expect(entries[0]).toMatchObject({ event: "http.accepted", emailId: id, requestId: response.headers.get("x-request-id") });
+    const bad = await fetch(url, { ...options, body: '{"text":private-email}' });
+    expect(bad.status).toBe(400);
+    expect(entries[1]).toMatchObject({ stage: "http.parse", status: 400, category: "invalid_input" });
+    expect(JSON.stringify(entries)).not.toMatch(/private-email|private-token/);
   });
 });

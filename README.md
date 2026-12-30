@@ -1,41 +1,49 @@
 # Mail Risk Intelligence
 
-A mailbox triage app for compliance reviewers. It extracts facts from emails and attachments, assesses risk, and links people and organizations across messages in an interactive knowledge graph.
+A mailbox triage app for compliance reviewers. Review an email’s risk assessment, check extracted facts against quoted evidence, and explore connections across messages in a knowledge graph.
 
 ## Run locally
 
-From the repository root, use npm with Node.js 22.12+ (22.x) or 24+. Copy `.env.example` to `.env` and set `GROQ_API_KEY` and `GROQ_MODEL` to use a Groq model with strict JSON Schema support. If either is blank, the inbox runs and emails remain queued.
+Use npm with Node.js 22.12+ (22.x) or 24+. Copy [`.env.example`](.env.example) to `.env` in the repository root.
+
+- **Browse the sample inbox** by leaving the Groq settings blank. Emails stay queued.
+- **Enable analysis** with `GROQ_API_KEY` and a `GROQ_MODEL` that supports strict JSON Schema. Use synthetic data. The worker sends queued messages and readable attachments to Groq, including the sample mailbox.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Vite serves the client at `http://localhost:5173` by default. The Express API defaults to `http://localhost:3000/api`.
+Open [the inbox](http://localhost:5173). The API defaults to `http://localhost:3000/api`. Restart the server after changing `.env`.
 
 ## Architecture
 
-The React client (`client/`) talks to an Express modular monolith (`server/`). Both use the Zod schemas and TypeScript types in `shared/`.
+The Express server is a **modular monolith**. The API and background worker share one mailbox in a single process. The API acknowledges each submission as soon as it is queued, and the client refreshes pending results.
 
-**Two paths into one inbox.** At startup, `SeedInitializer` reads the configured mock mailbox and submits each JSON record to `IngestionService`. During use, `EmailController` sends pasted text and file uploads from `POST /api/emails` to that same service. Ingestion decodes uploads, normalizes headers, body and attachment text, and inserts a queued record into `EmailRepository`. The repository owns the mailbox and its FIFO processing queue.
+| Component | Responsibility |
+| --- | --- |
+| [React client](client/src/) | Submit mail, inspect evidence and risk, and navigate from graph nodes to source emails. |
+| [HTTP API](server/src/http/) and [ingestion](server/src/ingestion/) | Serve inbox and graph requests, decode submissions, and queue mail. |
+| [Processing pipeline](server/src/pipeline/) | Coordinate extraction and risk assessment, including retries and deadlines. |
+| [LLM agents](server/src/llm/) | Build prompts, call Groq, and validate model responses. |
+| [Domain](server/src/domain/) and [storage](server/src/storage/) | Enforce processing and identity rules and keep the mailbox and queue in memory. |
+| [Graph service](server/src/graph/) | Combine completed analyses into a graph with links to the contributing emails. |
+| [Shared schemas](shared/src/schemas/) | Define types and validation rules for API data, evidence, and model output. |
 
-**Two agents per email.** `PipelineOrchestrator` polls the repository every 10 seconds, claims one queued email, and runs two Groq agents in sequence.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for diagrams, design decisions, failure handling, and scaling trade-offs.
 
-1. **Extraction agent** reads the email and attachment text and returns structured headers, a short summary, and facts such as amounts, dates and account references.
-2. **Risk and graph agent** receives the validated extraction and returns a risk level, rationale, tags, entities and directed relationships.
+## Working with mail
 
-The orchestrator validates and saves each stage’s output before advancing. If a stage fails, it records the stage and reason and continues with the next email.
+- Paste text or upload UTF-8 TXT, EML, or a PDF with selectable text. EML attachments support TXT and PDF.
+- Each submission allows **1 MiB** including multipart overhead and **100,000 decoded characters** of analysis input.
+- Restarting clears uploads and results and reloads the configured seed mailbox. Risk ratings guide human review.
 
-**Reading results.** The client polls the email API about every 10 seconds while displayed emails are pending, refreshing the inbox and selected detail. Opening the graph calls `GET /api/graph`. `GraphService` aggregates completed analyses on demand and links nodes and relationships back to their source emails.
+## Development
 
-## Assumptions and constraints
+| Command | Purpose |
+| --- | --- |
+| `npm test` | Run server tests. The live Groq check is opt-in. |
+| `npm run typecheck` | Check TypeScript across all workspaces. |
+| `npm run build` | Build shared schemas, server, and client. |
 
-- The mailbox, queue, and results live in server memory. Restarting the server discards uploads and analysis results and imports the seed file again.
-- Each submission is limited to **1 MiB**, including multipart overhead. TXT files must be UTF-8. PDFs need a readable text layer. EML uploads support MIME email and readable TXT or PDF attachments.
-- For pasted or decoded text, a line starting with `Body:` marks where the body begins. Without that field, ingestion keeps the full decoded text. For a date-only header, use a value such as `Date: 2026-07-15`.
-- Analysis sends content to Groq and depends on its availability and rate limits. Each stage has a 30-second deadline and can retry a transient failure once within that deadline. Risk ratings are model assessments for a reviewer to interpret.
-- The graph uses deterministic entity matching. Organization names and email addresses match case-insensitively. Amounts and ambiguous or masked account references stay local to their source email.
-
-## Development commands
-
-`npm run build` builds all workspaces. Run `npm run typecheck` for TypeScript checks and `npm test` for the server’s Vitest suite.
+To [trace a submission](ARCHITECTURE.md#tracing-a-failure), find its `X-Request-Id` in the server logs, then search by `emailId`.

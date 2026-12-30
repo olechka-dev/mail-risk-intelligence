@@ -17,9 +17,15 @@ export const emailAcceptedSchema = z.strictObject({
   processing: emailRecordSchema.shape.processing,
 });
 
+export const apiErrorCodeSchema = z.enum([
+  "invalid_input", "invalid_pagination", "not_found", "too_large", "unsupported_format", "internal_error",
+]);
+
 export const apiErrorSchema = z.strictObject({
-  error: z.strictObject({ code: z.string(), message: z.string() }),
+  error: z.strictObject({ code: apiErrorCodeSchema, message: z.string() }),
 });
+
+export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 
 export type PasteEmail = z.infer<typeof pasteEmailSchema>;
 export type EmailAccepted = z.infer<typeof emailAcceptedSchema>;

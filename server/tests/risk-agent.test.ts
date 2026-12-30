@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Extraction, RiskAnalysis } from "@mail-risk-intelligence/shared";
-import { assess } from "../src/pipeline/agents/risk-agent.js";
-import { riskPrompt } from "../src/pipeline/agents/risk-prompt.js";
+import { createRiskAgent } from "../src/llm/risk-agent.js";
+import { riskPrompt } from "../src/llm/risk-prompt.js";
 
+const assess = createRiskAgent({ key: "test-key", model: "test-model" });
 const routine: Extraction = {
   sender: null, recipients: null, sentAt: null, subject: "Schedule",
   summary: "The meeting starts at noon.", facts: [],
@@ -32,16 +33,12 @@ function reply(content: RiskAnalysis) {
   }] }));
 }
 beforeEach(() => {
-  vi.stubEnv("GROQ_API_KEY", "test-key");
-  vi.stubEnv("GROQ_MODEL", "test-model");
   vi.stubGlobal("fetch", fetchMock.mockReset());
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it("assesses a routine extraction with an empty graph", async () => {
   const signal = new AbortController().signal;
-  await expect(assess({ ...routine, summary: "" }, signal)).rejects.toMatchObject({ code: "invalid_input" });
-  expect(fetchMock).not.toHaveBeenCalled();
   reply(noRisk);
   expect(await assess(routine, signal)).toEqual(noRisk);
   const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
@@ -60,6 +57,14 @@ it("assesses a routine extraction with an empty graph", async () => {
 it("returns the supported entities and directed transfer request", async () => {
   reply(flagged);
   expect(await assess(transfer, new AbortController().signal)).toEqual(flagged);
+});
+
+it("rejects malformed JSON and incomplete assessment responses at the adapter boundary", async () => {
+  const signal = new AbortController().signal;
+  for (const content of ["{", '{"level":"low"}']) {
+    fetchMock.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop", message: { content } }] }));
+    await expect(assess(routine, signal)).rejects.toMatchObject({ code: "invalid_output" });
+  }
 });
 
 it("rejects invalid graph references and duplicate IDs", async () => {

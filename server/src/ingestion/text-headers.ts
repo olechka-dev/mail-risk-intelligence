@@ -1,5 +1,16 @@
 import { messageHeadersSchema, type MessageHeaders } from "@mail-risk-intelligence/shared";
 
+// A custom Body: field is only meaningful among the leading header lines.
+export function findBodyField(text: string) {
+  for (const match of text.matchAll(/^.*(?:\r?\n|$)/gm)) {
+    const line = match[0];
+    const field = /^body:[ \t]*(?:\r?\n)?/i.exec(line);
+    if (field) return { index: match.index, bodyStart: match.index + field[0].length };
+    const continuation = match.index > 0 && /^[ \t]/.test(line) && /\S/.test(line);
+    if (!continuation && !/^[\w-]+:/.test(line)) break;
+  }
+}
+
 function sentDate(value: string): string | undefined {
   if (messageHeadersSchema.shape.sentAt.safeParse(value).success) return value;
   // For conventional email dates, require an explicit timezone before converting to UTC.

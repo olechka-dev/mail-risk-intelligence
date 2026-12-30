@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { ApplicationError } from "../application-error.js";
+import { elapsedMs, type Logger } from "../logger.js";
 import type { IngestionService } from "./ingestion-service.js";
 
 export interface SeedImportSummary {
@@ -9,12 +11,13 @@ export interface SeedImportSummary {
 }
 
 export class SeedInitializer {
-  constructor(private readonly ingestion: Pick<IngestionService, "ingest">) {}
+  constructor(private readonly ingestion: Pick<IngestionService, "ingest">, private readonly log: Logger) {}
 
-  async initialize(filePath = process.env.SEED_MAILBOX_PATH): Promise<SeedImportSummary> {
+  async initialize(filePath?: string): Promise<SeedImportSummary> {
     const summary = { created: 0, existing: 0, rejected: 0 };
     if (!filePath?.trim()) {
-      console.error("Seed import skipped: SEED_MAILBOX_PATH is missing or blank.");
+      this.log.warn({ event: "seed.skipped", stage: "seed.configure", category: "configuration" },
+        "Seed import skipped because SEED_MAILBOX_PATH is missing or blank.");
       return summary;
     }
 
@@ -23,7 +26,8 @@ export class SeedInitializer {
     try {
       content = await readFile(path, "utf8");
     } catch (error) {
-      console.error(`Seed import could not read ${path}.`, error);
+      this.log.error({ event: "seed.failed", stage: "seed.read", category: "file_error", error },
+        "Could not read the configured seed mailbox.");
       return summary;
     }
 
@@ -31,26 +35,31 @@ export class SeedInitializer {
     try {
       mailbox = JSON.parse(content.replace(/^\uFEFF/, ""));
     } catch (error) {
-      console.error(`Seed import could not parse JSON in ${path}.`, error);
+      this.log.error({ event: "seed.failed", stage: "seed.parse", category: "invalid_input", error },
+        "Could not parse JSON in the seed mailbox.");
       return summary;
     }
     if (!mailbox || typeof mailbox !== "object" || !("emails" in mailbox) || !Array.isArray(mailbox.emails)) {
-      console.error(`Seed import expected a top-level emails array in ${path}.`);
+      this.log.error({ event: "seed.failed", stage: "seed.validate", category: "invalid_input" },
+        "Seed import expected a top-level emails array.");
       return summary;
     }
 
     const rows: unknown[] = mailbox.emails;
     for (const [index, row] of rows.entries()) {
-      const seedId = row && typeof row === "object" && "id" in row && typeof row.id === "string" ? row.id : undefined;
+      const start = performance.now();
       try {
         const result = await this.ingestion.ingest({ kind: "seed", row });
         summary[result.outcome]++;
-        console.info(`Seed emails[${index}] ${result.outcome}`, {
-          seedId, recordId: result.id, status: result.processing.status,
-        });
+        this.log.info({
+          event: "seed.ingested", stage: "seed.ingest", index, emailId: result.id, outcome: result.outcome, durationMs: elapsedMs(start),
+        }, `Seed email ${index} ${result.outcome}.`);
       } catch (error) {
         summary.rejected++;
-        console.error(`Seed import failed for emails[${index}] in ${path}.`, { id: seedId, error });
+        this.log.error({
+          event: "seed.failed", stage: "seed.ingest", index, durationMs: elapsedMs(start), error,
+          category: error instanceof ApplicationError ? error.code : "ingestion_error",
+        }, `Could not ingest seed email at index ${index}.`);
       }
     }
     return summary;

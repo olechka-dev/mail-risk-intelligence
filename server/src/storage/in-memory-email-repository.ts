@@ -1,23 +1,13 @@
 import {
   emailRecordSchema, type EmailPage, type EmailRecord, type EmailSummary, type Extraction, type RiskAnalysis,
 } from "@mail-risk-intelligence/shared";
-import type { IngestionResult, IngestionWriter } from "../contracts/ingestion-writer.js";
-import type { ProcessingStage } from "../contracts/pipeline-agents.js";
+import type { EmailRepository, IngestionResult } from "../contracts/email-repository.js";
+import {
+  completeAssessment, completeExtraction, failProcessing, startExtraction, type ProcessingStage,
+} from "../domain/email-processing.js";
+import { toCompletedAnalysis, toEmailSummary } from "../domain/email-projections.js";
 
-function summarize(record: EmailRecord): EmailSummary {
-  const { headers, extraction } = record;
-  return {
-    id: record.id,
-    sender: headers?.sender ?? extraction?.sender ?? null,
-    subject: headers?.subject ?? extraction?.subject ?? null,
-    sentAt: headers?.sentAt ?? extraction?.sentAt ?? null,
-    receivedAt: record.receivedAt,
-    processingStatus: record.processing.status,
-    riskLevel: record.analysis?.level ?? null,
-  };
-}
-
-export class EmailRepository implements IngestionWriter {
+export class InMemoryEmailRepository implements EmailRepository {
   private readonly records = new Map<string, EmailRecord>();
   private readonly idBySeedId = new Map<string, string>();
   private readonly ingestionOrder: string[] = [];
@@ -45,8 +35,7 @@ export class EmailRepository implements IngestionWriter {
     const next = this.queuedIds.values().next();
     if (next.done) return null;
 
-    const record = this.records.get(next.value)!;
-    record.processing = { status: "extracting" };
+    const record = this.update(next.value, startExtraction);
     this.queuedIds.delete(record.id);
     return structuredClone(record);
   }
@@ -58,38 +47,29 @@ export class EmailRepository implements IngestionWriter {
 
   *completedAnalyses() {
     for (const record of this.records.values()) {
-      if (record.processing.status === "complete" && record.analysis) {
-        yield {
-          id: record.id, subject: record.headers?.subject ?? record.extraction?.subject ?? null,
-          entities: structuredClone(record.analysis.entities),
-          relationships: structuredClone(record.analysis.relationships),
-        };
-      }
+      const analysis = toCompletedAnalysis(record);
+      if (analysis) yield structuredClone(analysis);
     }
   }
 
-  private updateStage(id: string, expected: ProcessingStage, changes: Pick<EmailRecord, "processing"> &
-    Partial<Pick<EmailRecord, "extraction" | "analysis">>): EmailRecord {
+  private update(id: string, transition: (record: EmailRecord) => EmailRecord): EmailRecord {
     const current = this.records.get(id);
-    if (current?.processing.status !== expected) {
-      throw new Error(`Cannot update email ${id}: expected stage ${expected}.`);
-    }
-    const updated = emailRecordSchema.parse({ ...current, ...changes });
+    if (!current) throw new Error(`Email not found: ${id}`);
+    const updated = transition(current);
     this.records.set(id, updated);
     return updated;
   }
 
-  saveExtraction(id: string, extraction: Extraction): Extraction {
-    const updated = this.updateStage(id, "extracting", { extraction, processing: { status: "assessing" } });
-    return structuredClone(updated.extraction!);
+  saveExtraction(id: string, extraction: Extraction): void {
+    this.update(id, record => completeExtraction(record, extraction));
   }
 
   saveAnalysis(id: string, analysis: RiskAnalysis): void {
-    this.updateStage(id, "assessing", { analysis, processing: { status: "complete" } });
+    this.update(id, record => completeAssessment(record, analysis));
   }
 
   failStage(id: string, stage: ProcessingStage, reason: string): void {
-    this.updateStage(id, stage, { processing: { status: "failed", stage, reason } });
+    this.update(id, record => failProcessing(record, stage, reason));
   }
 
   async listEmails(fromIndex: number, count: number): Promise<EmailPage> {
@@ -99,7 +79,7 @@ export class EmailRepository implements IngestionWriter {
     const total = this.ingestionOrder.length;
     const items: EmailSummary[] = [];
     for (let i = total - 1 - fromIndex; i >= 0 && items.length < count; i--) {
-      items.push(summarize(this.records.get(this.ingestionOrder[i])!));
+      items.push(toEmailSummary(this.records.get(this.ingestionOrder[i])!));
     }
     return { items, total };
   }

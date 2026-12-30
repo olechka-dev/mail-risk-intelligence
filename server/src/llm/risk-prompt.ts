@@ -1,5 +1,5 @@
-import { entitySchema, riskAnalysisSchema } from "@mail-risk-intelligence/shared";
-import { strictResponseFormat } from "../../llm/groq-structured.js";
+import { riskAnalysisSchema } from "@mail-risk-intelligence/shared";
+import { strictResponseFormat } from "./groq-structured.js";
 
 export const riskPrompt = `Assess the risk in one email for a compliance reviewer using only the supplied extraction. Return one JSON object matching the response schema.
 
@@ -13,29 +13,4 @@ Entities: Include explicitly mentioned people, organizations, amounts, accounts,
 
 Relationships: Use the entity IDs as directed endpoints and concise snake_case predicates. For example, requests_transfer_to describes a request rather than a completed transfer. Use employed_by only when the extraction supports employment. Neither co-occurrence nor an email domain alone establishes a relationship. Use empty arrays when no entities or relationships are supported.`;
 
-const text = { type: "string" };
-
-export const riskResponseFormat = strictResponseFormat("mail_risk_analysis", {
-  type: "object",
-  additionalProperties: false,
-  required: ["level", "rationale", "tags", "entities", "relationships"],
-  properties: {
-    level: { type: "string", enum: riskAnalysisSchema.shape.level.options },
-    rationale: text,
-    tags: { type: "array", items: text },
-    entities: {
-      type: "array",
-      items: {
-        type: "object", additionalProperties: false, required: ["id", "kind", "label"],
-        properties: { id: text, kind: { type: "string", enum: entitySchema.shape.kind.options }, label: text },
-      },
-    },
-    relationships: {
-      type: "array",
-      items: {
-        type: "object", additionalProperties: false, required: ["fromId", "predicate", "toId"],
-        properties: { fromId: text, predicate: text, toId: text },
-      },
-    },
-  },
-});
+export const riskResponseFormat = strictResponseFormat("mail_risk_analysis", riskAnalysisSchema);

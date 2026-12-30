@@ -1,5 +1,3 @@
-export { healthSchema } from "./schemas/health.js";
-export type { Health } from "./types/health.js";
 export * from "./schemas/email-record.js";
 export * from "./schemas/email-page.js";
 export * from "./schemas/email-api.js";

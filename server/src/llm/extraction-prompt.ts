@@ -1,5 +1,5 @@
-import { extractedFactSchema } from "@mail-risk-intelligence/shared";
-import { strictResponseFormat } from "../../llm/groq-structured.js";
+import { extractionSchema } from "@mail-risk-intelligence/shared";
+import { strictResponseFormat } from "./groq-structured.js";
 
 export const extractionPrompt = `You extract evidence from one email for a compliance reviewer. Return one JSON object matching the supplied schema. Describe who is involved, what the author says, and what is requested.
 
@@ -13,42 +13,4 @@ Facts: Extract material amounts, dates, account identifiers, reference numbers, 
 
 Omit speculation, risk ratings, and recommendations. Return only the JSON object.`;
 
-const text = { type: "string" };
-const nullableText = { type: ["string", "null"] };
-
-export const extractionResponseFormat = strictResponseFormat("mail_extraction", {
-  type: "object",
-  additionalProperties: false,
-  required: ["sender", "recipients", "sentAt", "subject", "summary", "facts"],
-  properties: {
-    sender: nullableText,
-    recipients: { type: ["array", "null"], items: text },
-    sentAt: nullableText,
-    subject: nullableText,
-    summary: text,
-    facts: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["kind", "value", "source"],
-        properties: {
-          kind: { type: "string", enum: extractedFactSchema.shape.kind.options },
-          value: text,
-          source: {
-            anyOf: [
-              {
-                type: "object", additionalProperties: false, required: ["kind", "text"],
-                properties: { kind: { type: "string", enum: ["body"] }, text },
-              },
-              {
-                type: "object", additionalProperties: false, required: ["kind", "filename", "text"],
-                properties: { kind: { type: "string", enum: ["attachment"] }, filename: text, text },
-              },
-            ],
-          },
-        },
-      },
-    },
-  },
-});
+export const extractionResponseFormat = strictResponseFormat("mail_extraction", extractionSchema);
