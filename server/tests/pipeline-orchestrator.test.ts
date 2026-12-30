@@ -81,6 +81,12 @@ describe("PipelineOrchestrator", () => {
   it.each([
     ["malformed JSON", "{"],
     ["invalid fields", { summary: "Missing fields" }],
+    ["fabricated body quote", { ...extraction, facts: [
+      ...extraction.facts, { kind: "amount", value: "$999", source: { kind: "body", text: "Pay $999" } },
+    ] }],
+    ["value outside the quote", { ...extraction, facts: [{ ...extraction.facts[0], source: {
+      kind: "attachment", filename: "invoice.txt", text: "Total:",
+    } }] }],
     ["unknown attachment", { ...extraction, facts: [{ ...extraction.facts[0], source: {
       kind: "attachment", filename: "unknown.txt", text: "10",
     } }] }],

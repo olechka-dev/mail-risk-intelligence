@@ -57,11 +57,36 @@ describe("shared mail contracts", () => {
   });
 
   it("requires each extracted fact to identify its evidence", () => {
-    const fact = { kind: "statement", value: "Request", source: { kind: "body", text: "Please see the invoice." } };
+    const fact = { kind: "statement", value: "see the invoice", source: { kind: "body", text: "Please see the invoice." } };
     expect(extractionSchema.safeParse({ ...extraction, facts: [fact] }).success).toBe(true);
     expect(extractionSchema.safeParse({ ...extraction, facts: [{ ...fact, source: { kind: "body" } }] }).success).toBe(false);
     expect(emailRecordSchema.safeParse({
       ...email, attachments: [], extraction, processing: { status: "assessing" },
+    }).success).toBe(false);
+  });
+
+  it("matches body and attachment evidence across case and whitespace changes without rewriting it", () => {
+    const record = {
+      ...email, processing: { status: "assessing" },
+      originalText: "Please   SEE\tthe\r\ninvoice.",
+      attachments: [{ filename: "invoice.pdf", extractedText: "Use\naccount   00123." }],
+      extraction: { ...extraction, facts: [
+        { kind: "statement", value: "SEE  THE invoice", source: { kind: "body", text: "please see the invoice" } },
+        { kind: "account", value: "00123", source: { kind: "attachment", filename: "invoice.pdf", text: "ACCOUNT 00123" } },
+      ] },
+    };
+    expect(emailRecordSchema.parse(record)).toEqual(record);
+  });
+
+  it.each([
+    ["unreadable", [{ filename: "invoice.pdf" }]],
+    ["blank", [{ filename: "invoice.pdf", extractedText: " \n " }]],
+    ["ambiguous", [...email.attachments, ...email.attachments]],
+    ["wrong", [{ filename: "invoice.pdf", extractedText: "Another invoice" },
+      { filename: "other.pdf", extractedText: "Use account 00123." }]],
+  ] as const)("rejects attachment evidence when the cited file is %s", (_, attachments) => {
+    expect(emailRecordSchema.safeParse({
+      ...email, attachments, extraction, processing: { status: "assessing" },
     }).success).toBe(false);
   });
 

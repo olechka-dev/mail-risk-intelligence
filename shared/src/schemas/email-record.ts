@@ -4,6 +4,10 @@ import { riskAnalysisSchema } from "./risk-analysis.js";
 
 const text = z.string().trim().min(1);
 
+function normalizeEvidence(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, " ");
+}
+
 export const attachmentSchema = z.strictObject({
   filename: text,
   extractedText: z.string().optional(),
@@ -49,13 +53,28 @@ export const emailRecordSchema = z.strictObject({
     ctx.addIssue({ code: "custom", path: ["analysis"], message: "Only completed records must carry a risk analysis" });
   }
 
-  const filenames = new Set(record.attachments.map(file => file.filename));
-  for (const [index, fact] of (record.extraction?.facts ?? []).entries()) {
-    if (fact.source.kind === "attachment" && !filenames.has(fact.source.filename)) {
+  const facts = record.extraction?.facts;
+  if (!facts?.length) return;
+
+  const body = normalizeEvidence(record.originalText);
+  const attachments = new Map<string, string | undefined>();
+  for (const { filename, extractedText } of record.attachments) {
+    // A filename alone cannot identify the source when multiple attachments share it.
+    const uniqueText = attachments.has(filename) ? undefined : extractedText;
+    attachments.set(filename, uniqueText && normalizeEvidence(uniqueText));
+  }
+
+  for (const [index, { source, value }] of facts.entries()) {
+    const path = ["extraction", "facts", index];
+    const sourceText = source.kind === "body" ? body : attachments.get(source.filename);
+    const quote = normalizeEvidence(source.text);
+    if (!sourceText?.includes(quote)) {
       ctx.addIssue({
-        code: "custom", path: ["extraction", "facts", index, "source", "filename"],
-        message: "Fact source must name an attachment in this email",
+        code: "custom", path: [...path, "source"],
+        message: "Quote must appear in the cited body or uniquely named attachment",
       });
+    } else if (!quote.includes(normalizeEvidence(value))) {
+      ctx.addIssue({ code: "custom", path: [...path, "value"], message: "Fact value must appear in the quoted text" });
     }
   }
 });

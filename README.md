@@ -26,6 +26,8 @@ The React client (`client/`) talks to an Express modular monolith (`server/`). B
 
 The orchestrator validates and saves each stage’s output before advancing. If a stage fails, it records the stage and reason and continues with the next email.
 
+Before assessment, each fact’s quote must appear in the cited email body or a uniquely named, readable attachment. The quote must contain the extracted value. Both comparisons ignore case and collapse runs of whitespace. A single unsupported fact fails extraction.
+
 **Reading results.** The client polls the email API about every 10 seconds while displayed emails are pending, refreshing the inbox and selected detail. Opening the graph calls `GET /api/graph`. `GraphService` aggregates completed analyses on demand and links nodes and relationships back to their source emails.
 
 ## Assumptions and constraints
