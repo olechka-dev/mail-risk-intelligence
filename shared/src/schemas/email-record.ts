@@ -83,13 +83,18 @@ export const emailRecordSchema = z.strictObject({
     const path = ["extraction", "facts", index];
     const sourceText = source.kind === "body" ? body : attachments.get(source.filename);
     const quote = normalizeEvidence(source.text);
+    const evidence = normalizeEvidence(value);
     if (!sourceText?.includes(quote)) {
       ctx.addIssue({
         code: "custom", path: [...path, "source"],
         message: "Quote must appear in the cited body or uniquely named attachment",
       });
-    } else if (!quote.includes(normalizeEvidence(value))) {
-      ctx.addIssue({ code: "custom", path: [...path, "value"], message: "Fact value must appear in the quoted text" });
+    } else if (!quote.includes(evidence)) {
+      ctx.addIssue({ code: "custom", path: [...path, "value"], 
+        message: `Fact value must appear in the quoted text. \
+        Quote:'${quote}'. \
+        Fact value: '${evidence}'` 
+      });
     }
   }
 });

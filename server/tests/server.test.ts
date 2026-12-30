@@ -20,10 +20,20 @@ it("reads a trimmed configuration once and defaults the port to 3000", () => {
   const env = { GROQ_API_KEY: " key ", GROQ_MODEL: " model ", SEED_MAILBOX_PATH: " mail.json " };
   const config = loadConfig(env);
   env.GROQ_MODEL = "changed";
-  expect(config).toEqual({ port: 3000, logFormat: "pretty", seedMailboxPath: "mail.json", groq: { key: "key", model: "model" } });
+  expect(config).toEqual({ port: 3000, logFormat: "pretty", logLevel: "info", seedMailboxPath: "mail.json", groq: { key: "key", model: "model" } });
   expect(loadConfig({ PORT: "0" }).port).toBe(0);
   expect(loadConfig({ NODE_ENV: "production" }).logFormat).toBe("json");
   expect(() => loadConfig({ LOG_FORMAT: "invalid" })).toThrow("LOG_FORMAT");
+});
+
+it("validates LOG_LEVEL and filters out info events at warn", () => {
+  expect(loadConfig({ LOG_LEVEL: " " }).logLevel).toBe("info");
+  expect(() => loadConfig({ LOG_LEVEL: "invalid" })).toThrow("LOG_LEVEL");
+  const { log, entries } = captureLogs(loadConfig({ LOG_LEVEL: " WARN " }));
+  log.info("Routine event");
+  log.warn("Retry");
+  log.error("Failure");
+  expect(entries.map(entry => entry.msg)).toEqual(["Retry", "Failure"]);
 });
 
 it.each(["", "-1", "1.5", "65536", "3000abc"])("rejects invalid PORT %j", PORT => {

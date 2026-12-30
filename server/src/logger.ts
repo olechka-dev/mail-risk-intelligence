@@ -51,12 +51,13 @@ function describeError(error: unknown, secret?: string, depth = 0): Record<strin
   };
 }
 
-export function createLogger(config: Pick<ServerConfig, "logFormat" | "groq"> = {}, destination?: DestinationStream): Logger {
+export function createLogger(config: Pick<ServerConfig, "logFormat" | "groq" | "logLevel"> = {}, destination?: DestinationStream): Logger {
   const output = destination ?? (config.logFormat === "json" ? process.stdout : pretty({
     sync: true, singleLine: true, colorize: Boolean(process.stdout.isTTY), translateTime: "SYS:standard",
   }));
   return pino({
     base: null,
+    level: config.logLevel ?? "info",
     timestamp: pino.stdTimeFunctions.isoTime,
     serializers: { error: error => describeError(error, config.groq?.key) },
     redact: { paths: ["req", "res", "body", "headers", "originalText", "attachments", "key", "authorization"], remove: true },
